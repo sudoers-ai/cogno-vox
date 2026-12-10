@@ -8,6 +8,13 @@ audio <-> text behind two capability-scoped protocols with provider-agnostic
 fallback chains.
 """
 
+from cogno_vox.adapters import (
+    Synthesizer,
+    Transcriber,
+    build_synthesizer,
+    build_transcriber,
+    filename_for_mime,
+)
 from cogno_vox.chunker import split_text_for_tts
 from cogno_vox.delivery import (
     as_instructions,
@@ -90,6 +97,8 @@ __all__ = [
     "OpenAICompatVisionAnalyzer",
     # PDF text layer, sandboxed (cogno_engram.documents.TextExtractor, structurally)
     "PdfTextExtractor", "PdfExtractionError", "PDF_REASONS", "pdf_support_available",
+    # plain-callable adapters (wire a backend into a host's channel seam)
+    "build_transcriber", "build_synthesizer", "filename_for_mime", "Synthesizer", "Transcriber",
     # factory + utils
     "create_transcriber", "create_synthesizer", "create_vision_analyzer",
     "split_text_for_tts",

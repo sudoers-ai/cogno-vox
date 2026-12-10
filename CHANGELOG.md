@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Plain-callable voice adapters** (`cogno_vox.adapters`) — `build_transcriber` and
+  `build_synthesizer` wrap a `TranscriberBackend` / `SynthesizerBackend` as the plain callables
+  `Callable[[bytes, str], Awaitable[str]]` and `Callable[[str], Awaitable[tuple[bytes, str]]]`,
+  so a channel layer injects STT/TTS without importing this library. Exported alongside the
+  `Transcriber` / `Synthesizer` type aliases and `filename_for_mime(mime) -> str`, the MIME→
+  filename-hint mapping (conservative `audio.ogg` default).
+
 ### Fixed
 
 - **`OpenAICompatVisionAnalyzer` disables reasoning at the LOCAL tier only.** A local vision
