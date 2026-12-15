@@ -537,3 +537,45 @@ async def test_openai_compat_reasoning_effort_none_only_for_local_tier():
         assert "reasoning_effort" not in captured_ant
 
 
+
+# ── the public vision-provider accessors (name → (base_url, key_env)) ─────────────────────────
+
+from types import MappingProxyType  # noqa: E402
+
+from cogno_vox import vision_base_url, vision_key_env, vision_providers  # noqa: E402
+
+# The table's names, in the one order the accessors must preserve. A host offers its vision pick
+# in this order, so a reorder here is a behaviour change, not a refactor.
+_PROVIDER_ORDER = [
+    "openai", "anthropic", "grok", "xai", "openrouter", "together", "groq", "deepseek",
+]
+
+
+def test_vision_providers_is_read_only():
+    providers = vision_providers()
+    assert isinstance(providers, MappingProxyType)
+    with pytest.raises(TypeError):
+        providers["openai"] = ("http://evil", "EVIL_KEY")  # type: ignore[index]
+
+
+def test_vision_providers_preserves_table_order():
+    assert list(vision_providers().keys()) == _PROVIDER_ORDER
+
+
+def test_vision_providers_entries_are_url_and_env_pairs():
+    for name, pair in vision_providers().items():
+        url, env = pair
+        assert url == vision_base_url(name)
+        assert env == vision_key_env(name)
+        assert url.startswith("https://")
+        assert env.endswith("_API_KEY")
+
+
+def test_vision_base_url_raises_keyerror_for_unknown_provider():
+    with pytest.raises(KeyError):
+        vision_base_url("x")
+
+
+def test_vision_key_env_raises_keyerror_for_unknown_provider():
+    with pytest.raises(KeyError):
+        vision_key_env("x")
