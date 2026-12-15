@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import cast
+from types import MappingProxyType
+from typing import Mapping, cast
 
 from cogno_vox.audio_utils import ffmpeg_available
 from cogno_vox.ports import SynthesizerBackend, TranscriberBackend, VisionAnalyzerBackend
@@ -133,6 +134,24 @@ _VISION_PROVIDERS: dict[str, tuple[str, str]] = {
     "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "deepseek":   ("https://api.deepseek.com", "DEEPSEEK_API_KEY"),
 }
+
+
+def vision_providers() -> "Mapping[str, tuple[str, str]]":
+    """Public, read-only view over the vision provider table — ``name → (base_url, key_env)``,
+    in offer order. A host that also offers image reading keeps ONE copy of these endpoints by
+    reading this, instead of a second table that drifts from it. The same base URLs serve the
+    OpenAI-compatible STT/TTS endpoints, which is why the audio edge reads them too."""
+    return MappingProxyType(dict(_VISION_PROVIDERS))
+
+
+def vision_base_url(name: str) -> str:
+    """The default base URL for provider ``name``; ``KeyError`` if it is not in the table."""
+    return _VISION_PROVIDERS[name][0]
+
+
+def vision_key_env(name: str) -> str:
+    """The env var holding the API key for provider ``name``; ``KeyError`` if unknown."""
+    return _VISION_PROVIDERS[name][1]
 
 
 def _build_vision_analyzer(cfg: TierConfig) -> VisionAnalyzerBackend:

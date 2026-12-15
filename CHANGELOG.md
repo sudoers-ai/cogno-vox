@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 ### Added
+
+- **The vision provider table is public** — `vision_providers()` (a read-only `name →
+  (base_url, key_env)` view in offer order), `vision_base_url(name)` and `vision_key_env(name)`,
+  mirroring `cogno_synapse`'s provider accessors. A host that offers image reading, or
+  OpenAI-compatible STT/TTS over the same endpoints, keeps ONE copy of these base URLs by
+  reading them here instead of a second table that drifts. The underlying dict stays private.
 
 - **Plain-callable voice adapters** (`cogno_vox.adapters`) — `build_transcriber` and
   `build_synthesizer` wrap a `TranscriberBackend` / `SynthesizerBackend` as the plain callables

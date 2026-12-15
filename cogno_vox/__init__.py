@@ -22,7 +22,14 @@ from cogno_vox.delivery import (
     sanitize_delivery,
     shapes_delivery,
 )
-from cogno_vox.factory import create_synthesizer, create_transcriber, create_vision_analyzer
+from cogno_vox.factory import (
+    create_synthesizer,
+    create_transcriber,
+    create_vision_analyzer,
+    vision_base_url,
+    vision_key_env,
+    vision_providers,
+)
 from cogno_vox.text_prep import apply_emotion, clean_text_for_tts, strip_emotion_tags
 from cogno_vox.ports import (
     DeliveryAwareBackend,
@@ -71,7 +78,7 @@ from cogno_vox.pdf_text import (
     pdf_support_available,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "__version__",
@@ -101,6 +108,8 @@ __all__ = [
     "build_transcriber", "build_synthesizer", "filename_for_mime", "Synthesizer", "Transcriber",
     # factory + utils
     "create_transcriber", "create_synthesizer", "create_vision_analyzer",
+    # vision/audio provider table (name → base_url / key_env), so a host keeps one copy
+    "vision_providers", "vision_base_url", "vision_key_env",
     "split_text_for_tts",
     "apply_emotion",
     "clean_text_for_tts",
