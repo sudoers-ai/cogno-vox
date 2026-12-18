@@ -148,6 +148,30 @@ It is not inferable from the adapter: `OpenAICompatSynthesizer` drives OpenAI, K
 Orpheus over one HTTP shape and only the first honours `instructions`. Leaving it unset is the
 safe default — the tier simply speaks unshaped.
 
+### A free prose directive and a per-call speed
+
+The profile carries two further fields a host may set directly when it already has them (a
+scripted narrator's configured tone, say), both additive and both degrading to nothing where the
+engine cannot honour them:
+
+```python
+DeliveryProfile(instructions="narrate like a calm bedtime story", speed=0.9)
+```
+
+* `instructions` is free-form prose, **appended after the rendered axes** (or used alone). It
+  reaches an instruction engine's `instructions` field only — a parameter or plain engine never
+  sees it. English, like the rendered axes.
+* `speed` is a playback-rate multiplier for the `/v1/audio/speech` engines (OpenAI, Kokoro), which
+  declare `accepts_speed`. It is clamped into `DELIVERY_SPEED_MIN`..`DELIVERY_SPEED_MAX`
+  (`0.25`..`4.0`); `0.0` means "send no speed" and takes the engine default. Engines with no rate
+  field (ElevenLabs, Grok, Gemini) ignore it — never an error.
+
+A speed is enough on its own to reach a speed-capable tier: a profile that sets ONLY a speed shapes
+an `/v1/audio/speech` tier even when that tier declares no tone dialect. `sanitize_delivery` still
+absorbs anything — a non-string directive and a `bool`/non-numeric/non-finite/non-positive speed go
+into `dropped` by kind (never guessed); an out-of-range speed is clamped, because a speed has an
+unambiguous direction and clamping it keeps the voice note an out-of-range value would 400 away.
+
 
 ## PDF documents — the extractor a document index is handed
 

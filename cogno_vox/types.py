@@ -75,12 +75,33 @@ DELIVERY_INSTRUCTIONS = "instructions"
 DELIVERY_VOICE_SETTINGS = "voice_settings"
 VALID_DELIVERY_DIALECTS = frozenset({DELIVERY_INSTRUCTIONS, DELIVERY_VOICE_SETTINGS})
 
+# The playback-rate range the ``/v1/audio/speech`` engines accept. A free number outside it is
+# CLAMPED, not dropped: a speed is a continuous, monotonic control (unlike the closed-vocabulary
+# axes), so an out-of-range value has an unambiguous direction — "as fast / as slow as the engine
+# allows" — and clamping honours it, whereas passing it through would 400 the request and lose the
+# voice note. ``0.0`` is not a speed; it means "send no speed field" and takes the engine default.
+DELIVERY_SPEED_MIN = 0.25
+DELIVERY_SPEED_MAX = 4.0
+
 
 @dataclass(frozen=True)
 class DeliveryProfile:
-    """Engine-agnostic delivery shape. Every axis is optional; ``""`` means "engine default".
+    """Engine-agnostic delivery shape. Every field is optional; the empty default means "engine
+    default".
 
-    Falsy when no axis is set, so a caller can write ``if delivery:`` and a profile that says
+    The three closed-vocabulary **axes** (``style``/``pace``/``energy``) render into whatever a
+    given engine can be told — prose for an instruction engine, numbers for a parameter engine.
+    Two further fields are PER-CALL overrides the host may carry when it already has them in
+    hand, and both degrade to nothing where the engine cannot honour them:
+
+    * ``instructions`` — a free-form, prose tone directive, appended to the rendered axes (or used
+      alone). It reaches only an instruction engine's ``instructions`` field; a parameter or plain
+      engine never sees it. English, like the rendered axes (see ``cogno_vox.delivery``).
+    * ``speed`` — a playback-rate multiplier for the ``/v1/audio/speech`` engines that accept one
+      (``0.0`` means "do not send a speed"; the engine's own default applies). Ignored, never an
+      error, on an engine that has no such field.
+
+    Falsy when nothing is set, so a caller can write ``if delivery:`` and a profile that says
     nothing costs nothing — the synthesizer then takes the byte-identical path it took before
     this type existed.
     """
@@ -88,9 +109,11 @@ class DeliveryProfile:
     style: str = ""
     pace: str = ""
     energy: str = ""
+    instructions: str = ""
+    speed: float = 0.0
 
     def __bool__(self) -> bool:
-        return bool(self.style or self.pace or self.energy)
+        return bool(self.style or self.pace or self.energy or self.instructions or self.speed)
 
 
 @dataclass(frozen=True)

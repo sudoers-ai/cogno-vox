@@ -60,7 +60,7 @@ Both are engine-agnostic in, engine-specific out, and both are **preferences** �
 | | What it is | How it travels |
 | --- | --- | --- |
 | **emotion** | one discrete non-verbal cue — `chuckle`, `sigh` | an inline tag in the tier's dialect (`(chuckle)` for Dia, `<chuckle>` for Orpheus) |
-| **delivery** | how the WHOLE utterance is said — three independent axes | engine config: `instructions` prose, or `voice_settings` numbers |
+| **delivery** | how the WHOLE utterance is said — three axes, plus a prose directive and a speed | engine config: `instructions` prose, or `voice_settings` numbers; `speed` on the `/v1/audio/speech` engines |
 
 ```python
 from cogno_vox import DeliveryProfile
@@ -68,11 +68,17 @@ from cogno_vox import DeliveryProfile
 await synthesizer.synthesize(
     "Bom dia, tudo bem?",
     emotion="chuckle",                                   # a cue, if the tier has a dialect
-    delivery=DeliveryProfile(style="warm", pace="slow"),  # a shape, if the tier can be shaped
+    delivery=DeliveryProfile(                            # a shape, if the tier can be shaped
+        style="warm", pace="slow",
+        instructions="narrate like a calm bedtime story",  # free prose → the instructions field
+        speed=0.9,                                         # → /v1/audio/speech engines; else ignored
+    ),
 )
 ```
 
 `style` (`warm|reserved|empathetic`), `pace` (`fast|steady|slow`), `energy` (`high|normal|low`) — every axis optional, `""` meaning "engine default". Not every engine has a lever for every axis: on ElevenLabs `pace` maps to `stability` as the closest approximation (stated, not hidden), and `energy` maps to **nothing** — the obvious candidate, `similarity_boost`, is voice *adherence*, so `high` would hold the read closer to its reference, the opposite of what was asked. Between a wrong mapping and none, none. Three flat axes rather than one mood label because the host derives them from separate signals and collapsing them would force it to pick a winner where there is none.
+
+Two further fields are **per-call overrides** a host may carry when it already has them: `instructions`, a free-form prose directive appended after the rendered axes (or standing alone), which reaches only an instruction engine's `instructions` field; and `speed`, a playback-rate multiplier clamped into `DELIVERY_SPEED_MIN`..`DELIVERY_SPEED_MAX` (`0.25`..`4.0`, `0.0` = "send no speed") and sent to the `/v1/audio/speech` engines that take one — OpenAI and Kokoro, which declare `accepts_speed`. A speed-only profile reaches such a tier even when it declares no tone dialect; an engine with no rate field (ElevenLabs, Grok, Gemini) ignores it. An out-of-range speed is **clamped, not dropped** — a speed is a continuous monotonic control, so its direction is unambiguous and clamping it keeps the voice note an out-of-range request would otherwise 400 away.
 
 `sanitize_delivery(raw) -> (profile, dropped)` is pure and total: anything in, a valid profile out, never an exception. An unknown value is **dropped, never guessed** — correcting `friendly` to `warm` would put a tone on a voice nobody asked for, while dropping falls back to the engine default. Log `dropped` once per configuration, not per turn.
 
@@ -80,7 +86,7 @@ await synthesizer.synthesize(
 
 The second is not inferable, and a review measured the hole: `OpenAICompatSynthesizer` drives OpenAI, Kokoro, Dia **and** Orpheus over the same HTTP shape, so asking the class alone answered "which transport is this" — a different question wearing the right question's clothes — and `instructions` was being sent to two tag engines whose own docs ignore it. Declared per tier, exactly like `emotion_dialect`.
 
-Both are checked per tier, so a chain can mix a shaping engine with a plain one and a failover degrades the *delivery* instead of the call. A profile that sets no axis takes the byte-identical path the code took before the feature existed.
+Both are checked per tier, so a chain can mix a shaping engine with a plain one and a failover degrades the *delivery* instead of the call. A declared dialect is one lever; a `speed` on an `accepts_speed` tier is the other, and either is enough for `shapes_delivery` to route a profile to the shaped path. A profile that sets nothing takes the byte-identical path the code took before the feature existed.
 
 `sanitize_delivery` is also the guard the **renderers** use, not just the entry point: a plain `dict` reaching `as_instructions` used to raise `AttributeError` from inside the backend's call and outside every `return b""` — which lost a voice note on a single-tier chain and recorded a circuit-breaker fault against a *healthy* engine on a mixed one.
 
