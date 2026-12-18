@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.3
+
+### Added
+
+- **A delivery profile can now carry a free-form tone directive and a per-call speed**, both
+  additive and both degrading to nothing where the engine has no lever for them:
+  - `DeliveryProfile.instructions` — prose the caller already has in hand, appended after the
+    rendered axes (or standing alone). It reaches an instruction engine's `instructions` field
+    only; a parameter or plain engine never sees it.
+  - `DeliveryProfile.speed` — a playback-rate multiplier sent to the `/v1/audio/speech` engines
+    that accept one (OpenAI, Kokoro), clamped into `DELIVERY_SPEED_MIN`..`DELIVERY_SPEED_MAX`
+    (`0.25`..`4.0`); `0.0` means "send no speed". `OpenAICompatSynthesizer` declares
+    `accepts_speed = True`, so a speed-only profile reaches it even when the tier declares no
+    tone dialect; `shapes_delivery` gained a second lever accordingly. Engines without a rate
+    field (ElevenLabs, Grok, Gemini) ignore it — never an error, never a failover.
+  - `sanitize_delivery` stays total: a non-string directive and a `bool`/non-numeric/non-finite/
+    non-positive speed are reported in `dropped` by kind (never guessed); an out-of-range number
+    is clamped (a speed is a continuous, monotonic control, so its direction is unambiguous and
+    clamping it keeps the voice note that an out-of-range request would otherwise 400 away).
+  - A profile that sets neither field renders the byte-identical payload as before.
+
 ## 0.1.2
 
 ### Added

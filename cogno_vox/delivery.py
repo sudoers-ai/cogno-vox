@@ -24,9 +24,12 @@ come from the caller, untouched.)
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from cogno_vox.types import (
+    DELIVERY_SPEED_MAX,
+    DELIVERY_SPEED_MIN,
     VALID_DELIVERY_ENERGY,
     VALID_DELIVERY_PACE,
     VALID_DELIVERY_STYLE,
@@ -38,6 +41,12 @@ _AXES: tuple[tuple[str, frozenset[str]], ...] = (
     ("pace", VALID_DELIVERY_PACE),
     ("energy", VALID_DELIVERY_ENERGY),
 )
+
+# The per-call fields that are NOT closed-vocabulary axes: a free-form prose directive and a
+# numeric speed. Handled apart from ``_AXES`` so the axis loop (and its "dropped, not guessed"
+# rule) stays exactly as it was, and so these names are not reported as unknown keys.
+_EXTRA_KEYS: tuple[str, ...] = ("instructions", "speed")
+_PROFILE_KEYS: tuple[str, ...] = tuple(axis for axis, _ in _AXES) + _EXTRA_KEYS
 
 
 def sanitize_delivery(raw: Any) -> "tuple[DeliveryProfile, list[str]]":
@@ -54,13 +63,13 @@ def sanitize_delivery(raw: Any) -> "tuple[DeliveryProfile, list[str]]":
     is the same as no warning.
     """
     if isinstance(raw, DeliveryProfile):
-        raw = {"style": raw.style, "pace": raw.pace, "energy": raw.energy}
-    elif hasattr(raw, "style") or hasattr(raw, "pace") or hasattr(raw, "energy"):
-        raw = {axis: getattr(raw, axis, "") for axis, _ in _AXES}
+        raw = {k: getattr(raw, k) for k in _PROFILE_KEYS}
+    elif any(hasattr(raw, k) for k in _PROFILE_KEYS):
+        raw = {k: getattr(raw, k, "") for k in _PROFILE_KEYS}
     if not isinstance(raw, dict):
         return DeliveryProfile(), ([_label(raw)] if raw else [])
 
-    kept: dict[str, str] = {}
+    kept: dict[str, Any] = {}
     dropped: list[str] = []
     for axis, vocab in _AXES:
         value = raw.get(axis)
@@ -75,11 +84,50 @@ def sanitize_delivery(raw: Any) -> "tuple[DeliveryProfile, list[str]]":
             kept[axis] = text
         else:
             dropped.append(f"{axis}={_label(value)}")
+    # The two per-call extras are not closed-vocabulary axes, so they do not drop on an "unknown
+    # value" — a prose directive has no vocabulary, and a speed is a number. They drop only on the
+    # wrong KIND (a non-string directive, a non-numeric speed), reported like a rejected axis.
+    instructions, drop = _coerce_instructions(raw.get("instructions"))
+    if instructions:
+        kept["instructions"] = instructions
+    if drop:
+        dropped.append(drop)
+    speed, drop = _coerce_speed(raw.get("speed"))
+    if speed:
+        kept["speed"] = speed
+    if drop:
+        dropped.append(drop)
     # `sorted` on the KEYS raises on a dict with mixed key types (`{None: 1, "a": 2}` —
     # measured), which a JSON round-trip or a hand-built dict produces easily. Sorting the
     # LABELS keeps the output stable without asking the keys to be comparable.
-    dropped.extend(sorted(_label(k) for k in set(raw) - {axis for axis, _ in _AXES}))
+    dropped.extend(sorted(_label(k) for k in set(raw) - set(_PROFILE_KEYS)))
     return DeliveryProfile(**kept), dropped
+
+
+def _coerce_instructions(value: Any) -> "tuple[str, str]":
+    """``(kept, dropped)`` for the free-form ``instructions`` field. A genuine string is kept
+    (stripped); anything else that is not empty is rejected by KIND, never coerced — ``str(3)``
+    would turn a wiring mistake into a sentence the engine reads out. Never raises."""
+    if value is None or value == "":
+        return "", ""
+    if not isinstance(value, str):
+        return "", f"instructions={_label(value)}"
+    return value.strip(), ""
+
+
+def _coerce_speed(value: Any) -> "tuple[float, str]":
+    """``(kept, dropped)`` for ``speed``. A finite, positive number is clamped into the supported
+    range (see ``DELIVERY_SPEED_MIN``/``MAX``); ``bool``, non-numeric, non-finite and non-positive
+    values are rejected (``0.0`` = "send no speed"). Never raises."""
+    if value is None or value == "" or isinstance(value, bool):
+        return (0.0, "") if not isinstance(value, bool) else (0.0, f"speed={_label(value)}")
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return 0.0, f"speed={_label(value)}"
+    if not math.isfinite(num) or num <= 0:
+        return 0.0, f"speed={_label(value)}"
+    return max(DELIVERY_SPEED_MIN, min(DELIVERY_SPEED_MAX, num)), ""
 
 
 def _label(value: Any) -> str:
@@ -97,19 +145,29 @@ def _label(value: Any) -> str:
 
 
 def shapes_delivery(backend: Any, delivery: Any) -> bool:
-    """Will THIS tier be shaped by THIS profile? Two questions, both required.
+    """Will THIS tier be shaped by THIS profile? The adapter must be able to carry a profile
+    (``DeliveryAwareBackend``), **and** the tier must have a lever this profile pulls:
 
-    The adapter must be able to carry a profile (``DeliveryAwareBackend``) **and** the engine
-    behind it must declare a dialect. The second is not optional and not inferable: one adapter
-    class drives OpenAI, Kokoro, Dia and Orpheus over the same HTTP shape, and only the first
-    honours ``instructions``. Asking the class alone answers "which transport is this" — a
-    different question wearing the right question's clothes.
+    * a declared **dialect** (``delivery_dialect``) — for the tone, rendered as ``instructions``
+      prose or ``voice_settings`` numbers. Not inferable from the adapter class: one class drives
+      OpenAI, Kokoro, Dia and Orpheus over the same HTTP shape and only the first honours
+      ``instructions``, so asking the class answers "which transport is this" — a different
+      question wearing the right question's clothes;
+    * **or** a ``speed`` the backend accepts (``accepts_speed`` — the ``/v1/audio/speech`` engines,
+      Kokoro included, take a rate even when they ignore ``instructions``). So a profile that sets
+      only a speed still reaches such a tier, while a tone-only profile is unchanged.
+
+    Either lever is enough; neither, and the tier speaks unshaped — never an error, never a
+    failover.
     """
     from cogno_vox.ports import DeliveryAwareBackend      # local: ports imports types, not this
 
     profile, _ = sanitize_delivery(delivery)
-    return (bool(profile) and isinstance(backend, DeliveryAwareBackend)
-            and bool(getattr(backend, "delivery_dialect", "")))
+    if not (profile and isinstance(backend, DeliveryAwareBackend)):
+        return False
+    dialect_ok = bool(getattr(backend, "delivery_dialect", ""))
+    speed_ok = bool(profile.speed) and bool(getattr(backend, "accepts_speed", False))
+    return dialect_ok or speed_ok
 
 
 # ── instruction engines (gpt-4o-mini-tts and the OpenAI-compatible copies) ──
@@ -138,11 +196,21 @@ def as_instructions(profile: Any) -> str:
     of ``SynthesisError``, the host's handler missed it, the voice note was lost. Mixed chain:
     ``resilient_call`` read it as a tier failure and recorded a breaker fault against a HEALTHY
     engine, degrading later turns that pass no delivery at all. A preference that breaks a
-    voice note is worse than one that goes unheard — the guard belongs where it is read."""
+    voice note is worse than one that goes unheard — the guard belongs where it is read.
+
+    A free-form ``instructions`` directive, if the caller set one, is appended after the rendered
+    axes (or stands alone when no axis rendered). The axes are the structured shape the host
+    derives from persona/turn signals; the directive is prose the host already has in hand (a
+    scripted narrator's tone, say). Appended, not merged: the two never contradict at the token level,
+    and a caller who sets only the directive gets exactly their words."""
     profile, _ = sanitize_delivery(profile)
     parts = [_INSTRUCTIONS[axis].get(getattr(profile, axis), "") for axis, _ in _AXES]
     said = [p for p in parts if p]
-    return "Speak " + ", ".join(said) + "." if said else ""
+    rendered = "Speak " + ", ".join(said) + "." if said else ""
+    free = profile.instructions
+    if rendered and free:
+        return f"{rendered} {free}"
+    return rendered or free
 
 
 # ── parameter engines (ElevenLabs) ─────────────────────────────────────────

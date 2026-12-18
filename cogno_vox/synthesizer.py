@@ -33,7 +33,12 @@ from cogno_homeo import (
 )
 
 from cogno_vox.audio_utils import pcm_to_opus, wav_to_opus
-from cogno_vox.delivery import as_instructions, as_voice_settings, shapes_delivery
+from cogno_vox.delivery import (
+    as_instructions,
+    as_voice_settings,
+    sanitize_delivery,
+    shapes_delivery,
+)
 from cogno_vox.ports import DeliveryAwareBackend, SynthesisError, SynthesizerBackend
 from cogno_vox.text_prep import apply_emotion, clean_text_for_tts, strip_emotion_tags
 from cogno_vox.types import DeliveryProfile
@@ -46,6 +51,11 @@ log = logging.getLogger(__name__)
 
 class OpenAICompatSynthesizer:
     """Any OpenAI-compatible ``/v1/audio/speech`` server (Kokoro, OpenAI)."""
+
+    # Every ``/v1/audio/speech`` server takes a ``speed`` multiplier (OpenAI, Kokoro), so this
+    # adapter accepts one regardless of whether the engine also honours ``instructions``. Read by
+    # ``shapes_delivery`` so a speed-only profile reaches a tier that declares no tone dialect.
+    accepts_speed = True
 
     def __init__(
         self,
@@ -82,22 +92,25 @@ class OpenAICompatSynthesizer:
         return await self._speak(text)
 
     async def synthesize_shaped(self, text: str, delivery: DeliveryProfile) -> bytes:
-        """``DeliveryAwareBackend``: the profile becomes the ``instructions`` field.
+        """``DeliveryAwareBackend``: the profile becomes the ``instructions`` field and, when the
+        caller set one, a ``speed`` multiplier.
 
         A server that copies the OpenAI TTS shape but not the ``instructions`` field IGNORES an
         unknown key — the same silence a plain engine gives — so this stays safe against the
-        local look-alikes this class also drives. An empty rendering sends nothing at all, which
-        keeps the byte-identical payload for a profile that says nothing."""
-        return await self._speak(text, as_instructions(delivery))
+        local look-alikes this class also drives; ``speed`` is a first-class field of that shape
+        and the same servers honour it. An empty rendering and an unset speed send nothing at all,
+        which keeps the byte-identical payload for a profile that says nothing."""
+        profile, _ = sanitize_delivery(delivery)
+        return await self._speak(text, as_instructions(profile), speed=profile.speed)
 
-    async def _speak(self, text: str, instructions: str = "") -> bytes:
+    async def _speak(self, text: str, instructions: str = "", *, speed: float = 0.0) -> bytes:
         if not text:
             return b""
         url = f"{self._base_url}/audio/speech"
         headers = {}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        payload = {
+        payload: dict[str, object] = {
             "model": self._model,
             "input": text,
             "voice": self._voice,
@@ -105,6 +118,8 @@ class OpenAICompatSynthesizer:
         }
         if instructions:
             payload["instructions"] = instructions
+        if speed:
+            payload["speed"] = speed
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
@@ -187,6 +202,10 @@ class GrokSynthesizer:
 
 class ElevenLabsSynthesizer:
     """ElevenLabs TTS (``/v1/text-to-speech/{voice}``, ``xi-api-key`` header)."""
+
+    # ElevenLabs is a parameter engine with no top-level ``speed`` field (its rate is an
+    # expressiveness side effect, not a dial). A per-call speed is ignored here, never an error.
+    accepts_speed = False
 
     _FORMAT_MAP = {
         "opus": "opus_16000",

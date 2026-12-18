@@ -63,6 +63,8 @@ from cogno_vox.types import (
     VALID_DELIVERY_DIALECTS,
     DELIVERY_INSTRUCTIONS,
     DELIVERY_VOICE_SETTINGS,
+    DELIVERY_SPEED_MIN,
+    DELIVERY_SPEED_MAX,
     DeliveryProfile,
     SynthesisResult,
     TierConfig,
@@ -78,7 +80,7 @@ from cogno_vox.pdf_text import (
     pdf_support_available,
 )
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 __all__ = [
     "__version__",
@@ -91,7 +93,8 @@ __all__ = [
     # delivery profile (HOW the words are said)
     "DeliveryProfile", "VALID_DELIVERY_STYLE", "VALID_DELIVERY_PACE",
     "VALID_DELIVERY_ENERGY", "VALID_DELIVERY_DIALECTS", "DELIVERY_INSTRUCTIONS",
-    "DELIVERY_VOICE_SETTINGS", "sanitize_delivery", "shapes_delivery",
+    "DELIVERY_VOICE_SETTINGS", "DELIVERY_SPEED_MIN", "DELIVERY_SPEED_MAX",
+    "sanitize_delivery", "shapes_delivery",
     "as_instructions", "as_voice_settings",
     # chains
     "FallbackTranscriber", "FallbackSynthesizer", "FallbackVisionAnalyzer",
