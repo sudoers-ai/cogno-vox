@@ -20,7 +20,8 @@ What every call guarantees:
    everything it started;
 2. **a clip and not a header** — neither the exit code nor a header is believed: the audio in the file the
    tool wrote is measured, and one with nothing to hear in it (shorter than :data:`MIN_OUTPUT_S`) is a
-   failure. A join measures each clip before it uses it, and the result against all of them;
+   failure. A mix measures the voice and the music before it uses them; a join measures each clip, and the
+   result against all of them;
 3. **ceilings** — bytes in, bytes out (the tool stops writing at the ceiling) and seconds of audio;
 4. **files** — written only inside a private temporary folder, removed at the end; ``work_dir`` says where
    that folder is made (the system's temporary folder when ``None``). A path from the caller must be a
@@ -65,7 +66,7 @@ REASON_NO_FILTER = "no_filter"      # nothing was asked: an empty filter chain
 REASON_NO_TOOL = "no_tool"          # ffmpeg or ffprobe is not on PATH
 REASON_NO_AUDIO = "no_audio"        # an empty clip, no clip at all, or a clip that is not bytes
 REASON_BAD_FORMAT = "bad_format"    # a container outside MIX_FORMATS
-REASON_BAD_MUSIC = "bad_music"      # the music path is not a regular file
+REASON_BAD_MUSIC = "bad_music"      # the music is not a regular file, or has no audio or no length in its header
 REASON_BAD_LENGTH = "bad_length"    # an opening or closing that is not a finite number
 REASON_BAD_FILTER = "bad_filter"    # a filter chain outside VOICE_FILTERS, or with quoting in it
 REASON_OVER_LIMIT = "over_limit"    # bytes, seconds or clips over a ceiling
@@ -538,7 +539,11 @@ async def mix_music(voice: bytes, fmt: str, music_path: Optional[PathArg], *, in
 
     The clip comes back in the format it came in, and lasts exactly opening + voice + closing. Anything that
     goes wrong gives the voice back unchanged, ``mixed=False`` and the ``reason``; with no music path, or
-    neither an opening nor a closing, that is simply the answer and nothing is logged."""
+    neither an opening nor a closing, that is simply the answer and nothing is logged.
+
+    The voice and the music are measured first. One with no audio in it, or no length in its header (a FLAC or
+    WebM written to a pipe: write it to a file), is refused: ``unreadable`` for the voice, ``bad_music`` for
+    the music."""
     job, limit = _Job(timeout_s), _ceiling(max_bytes)
     longest = _setting("max_seconds", max_seconds, float("inf"))
 
@@ -558,13 +563,15 @@ async def mix_music(voice: bytes, fmt: str, music_path: Optional[PathArg], *, in
                 raise job.stop(REASON_BAD_MUSIC)
             with _workspace(job, work_dir) as folder:
                 source = _write(folder, f"voice.{ext}", audio)
-                spoken = _measure(job, source, cwd=folder)
-                if not spoken:                       # no length, no safe curve
+                spoken = _input_length(job, source, cwd=folder)
+                if spoken is None:                   # no length, no safe curve
                     raise job.stop(REASON_UNREADABLE)
-                total = opening + spoken + closing
+                total = opening + spoken.told + closing
                 if total > longest:
                     raise job.stop(REASON_OVER_LIMIT)
-                graph = duck_filter(opening, closing, spoken, levels=levels)
+                if _input_length(job, music, cwd=folder) is None:       # the tool would call silence a success
+                    raise job.stop(REASON_BAD_MUSIC)
+                graph = duck_filter(opening, closing, spoken.told, levels=levels)
                 clip = _render(job, [*_source(source), "-stream_loop", "-1", *_source(music),
                                      "-filter_complex", graph, "-map", "[out]"],
                                os.path.join(folder, f"mix.{ext}"), max_bytes=limit)

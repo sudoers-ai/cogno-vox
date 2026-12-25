@@ -33,7 +33,8 @@
   - `mix_music` lays one continuous track under a voice: it opens, ducks under the words and closes.
     `MixLevels` holds the three volumes and the four stretches (`fade_in_s`, `duck_s`, `rise_s`,
     `fade_out_s`), all required and none derived from another; `duck_filter` is the same mix as text, for a
-    test that runs nothing. Anything that goes wrong gives the voice back with a `reason`.
+    test that runs nothing. Anything that goes wrong gives the voice back with a `reason`, and that includes
+    a voice (`unreadable`) or a music (`bad_music`) with no audio in it, or no length in its header.
   - `apply_voice_filter` runs an `ffmpeg` audio chain over a voice, with the same rule. A chain names only
     filters in `VOICE_FILTERS`; `voice_filter_allowed` checks one where it is configured.
   - `join_clips` joins clips with a pause between two, or raises `JoinError` with a `reason`. Each clip is measured

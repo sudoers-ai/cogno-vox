@@ -245,9 +245,7 @@ async def test_the_mix_runs_the_tool_once_with_a_list_and_comes_back_whole(bench
         "-filter_complex", duck_filter(20, 30, 7, levels=LEVELS), "-map", "[out]",
         "-vn", "-fs", str(64 * 1024 * 1024), f"{folder}/mix.opus"]
     assert bench.calls("ffprobe") == [                  # what goes in, then what came out
-        ["-v", "quiet", "-format_whitelist", READERS, "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", f"{folder}/voice.opus"],
-        [*MEASURE, f"{folder}/mix.opus"]]
+        [*MEASURE, path] for path in (f"{folder}/voice.opus", str(bench.music), f"{folder}/mix.opus")]
     assert folder.parent == bench.work and folder.name.startswith("cogno-vox-mix-") and bench.left() == []
     assert caplog.records == []
 
@@ -331,11 +329,24 @@ async def test_without_the_tool_the_voice_goes_out_alone(bench, caplog, missing)
     assert not bench.ran() and not bench.ran("ffprobe")
 
 
-@pytest.mark.parametrize("says", ["N/A", "", "nan", "inf", "-1", "0.0", "0x1p3"])
-async def test_a_voice_that_cannot_be_timed_is_not_mixed(bench, says):
-    bench.tool("ffprobe", f"echo '{says}'")
-    assert (await mix(bench)).reason == "unreadable"
-    assert not bench.ran()
+NOTHING = ["long N/A", "long ''", "long nan 7000", "long inf 7000", "long -1 7000", "long 0.0 7000",
+           "long 0x1p3 7000", "long 7.0", "long 7.0 0", "echo 7.0", "exit 1"]
+
+
+@pytest.mark.parametrize("does", NOTHING)
+@pytest.mark.parametrize("which, reason", [("*/voice.*", "unreadable"), ("*/bed.mp3", "bad_music")],
+                         ids=["voice", "music"])
+async def test_a_voice_or_a_music_with_nothing_in_it_is_not_mixed(bench, caplog, which, reason, does):
+    """The tool mixes a header in as if it were a clip, and exits 0 with half of the mix."""
+    bench.tool("ffprobe", f"""case "$last" in {which}) {does};; *) long 7.0 7000;; esac""")
+    assert await mix(bench) == Mixed(b"VOICE", "opus", None, False, reason)
+    assert not bench.ran() and bench.left() == []
+    assert [r.getMessage() for r in caplog.records] == [f"stage=MIX event=mix_degraded reason={reason} detail=-"]
+
+
+async def test_time_that_ends_while_the_music_is_measured_is_not_the_fault_of_the_music(bench):
+    bench.tool("ffprobe", """case "$last" in */bed.mp3) exec /bin/sleep 45;; *) long 7.0 7000;; esac""")
+    assert (await mix(bench, timeout_s=1.25)).reason == "timeout"
 
 
 @pytest.mark.parametrize("does, reason, detail", [
@@ -360,7 +371,7 @@ async def test_a_tool_that_fails_never_costs_the_voice_and_its_words_are_not_log
 
 def says_of_the_output(bench, does: str) -> None:
     """A probe that knows the clips that go in and has ``does`` to say of the one that comes out."""
-    bench.tool("ffprobe", f"""case "$last" in */voice.*|*/clip*.*) long 0.1 100;; *) {does};; esac""")
+    bench.tool("ffprobe", f"""case "$last" in */voice.*|*/bed.*|*/clip*.*) long 0.1 100;; *) {does};; esac""")
 
 
 @pytest.mark.parametrize("does, reason, detail", [
@@ -469,14 +480,14 @@ async def test_the_deadline_covers_the_whole_call_and_not_each_process(bench, mo
             return None, ""
         if "ffprobe" not in argv[0]:
             Path(argv[-1]).write_bytes(b"DONE")
-        return 0, "packet,7000\nstream,1/1000\nformat,7.0\n" if "csv" in argv else "7.0\n"
+        return 0, "packet,7000\nstream,1/1000\nformat,7.0\n"
 
     monkeypatch.setattr(mixing, "_execute", execute)
-    assert (await mix(bench, timeout_s=10)).mixed is True
-    assert allowed == [10, 7, 4]                                        # the voice, the mix, what came out
+    assert (await mix(bench, timeout_s=13)).mixed is True
+    assert allowed == [13, 10, 7, 4]                                    # the voice, the music, the mix, the clip
     assert (await mix(bench, timeout_s=3)).reason == "timeout"          # spent by the first process
     assert (await mix(bench, timeout_s=6.5)).reason == "timeout"        # half a second was still time
-    assert allowed == [10, 7, 4, 3, 6.5, 3.5, 0.5]
+    assert allowed == [13, 10, 7, 4, 3, 6.5, 3.5, 0.5]
 
 
 async def test_no_process_starts_when_the_time_is_over(bench, monkeypatch):
@@ -571,7 +582,7 @@ async def test_the_tool_inherits_no_secret_and_no_terminal(bench, monkeypatch):
 
     monkeypatch.setattr(mixing.subprocess, "Popen", Popen)
     assert (await mix(bench)).mixed is True
-    assert streams == [(subprocess.DEVNULL, subprocess.DEVNULL)] * 3
+    assert streams == [(subprocess.DEVNULL, subprocess.DEVNULL)] * 4
     for name in ("ffmpeg", "ffprobe"):
         seen = dict(line.split("=", 1) for line in bench.note(f"{name}.env").splitlines())
         assert seen["PATH"] == str(bench.bin) and {seen[place] for place in places} == {"/opt/sound/lib"}
@@ -921,20 +932,50 @@ async def test_a_header_among_the_clips_loses_none_in_silence(tmp_path, fmt, at)
     assert list((tmp_path / "work").iterdir()) == []
 
 
-@needs_tool
-async def test_a_header_that_promises_audio_it_does_not_have_is_refused(tmp_path):
-    clip = encoded(tone(1, 300), "flac")
+def promise(clip: bytes) -> bytes:
+    """The header of a FLAC clip, which gives the clip's length, without the clip."""
     end = 4                                             # after the mark: blocks, the last one flagged
     while True:
         last, size = clip[end] & 0x80, int.from_bytes(clip[end + 1:end + 4], "big")
         end += 4 + size
         if last:
-            break
-    (tmp_path / "promise.flac").write_bytes(clip[:end])
-    assert await probe_seconds(tmp_path / "promise.flac", timeout_s=WAIT) == 1.0
+            return clip[:end]
+
+
+@needs_tool
+async def test_a_header_that_promises_audio_it_does_not_have_is_refused(tmp_path):
+    clip, bed = encoded(tone(1, 300), "flac"), tmp_path / "promise.flac"
+    empty = promise(clip)
+    bed.write_bytes(empty)
+    assert await probe_seconds(bed, timeout_s=WAIT) == 1.0
     with pytest.raises(JoinError) as caught:
-        await join_clips([clip, clip[:end]], "flac", gap_s=0, sample_rate=RATE, timeout_s=WAIT)
+        await join_clips([clip, empty], "flac", gap_s=0, sample_rate=RATE, timeout_s=WAIT)
     assert (caught.value.reason, caught.value.index) == ("unreadable", 1)
+    how = {"intro_s": 1, "outro_s": 1, "levels": LEVELS, "timeout_s": WAIT}
+    assert await mix_music(clip, "flac", bed, **how) == Mixed(clip, "flac", None, False, "bad_music")
+    bed.write_bytes(clip)
+    assert await mix_music(empty, "flac", bed, **how) == Mixed(empty, "flac", None, False, "unreadable")
+
+
+@needs_tool
+@pytest.mark.parametrize("fmt", ["wav", "flac"])
+async def test_a_music_that_is_only_a_header_is_not_music(tmp_path, fmt):
+    (tmp_path / f"bed.{fmt}").write_bytes(header_only(fmt, tmp_path))
+    voice = tone(1, 300)
+    assert await mix_music(voice, "wav", tmp_path / f"bed.{fmt}", intro_s=1, outro_s=2, levels=LEVELS,
+                           timeout_s=WAIT, work_dir=tmp_path / "work") == Mixed(voice, "wav", None, False, "bad_music")
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+@needs_tool
+@pytest.mark.parametrize("fmt", ["flac", "webm"])
+async def test_a_music_with_no_length_in_its_header_is_refused_until_it_is_written_to_a_file(tmp_path, fmt):
+    bed, how = tmp_path / f"bed.{fmt}", {"intro_s": 1, "outro_s": 1, "levels": LEVELS, "timeout_s": WAIT}
+    bed.write_bytes(subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", fmt, "-"], input=tone(1, 300),
+                                   capture_output=True, check=True).stdout)
+    assert (await mix_music(tone(1, 300), "wav", bed, **how)).reason == "bad_music"
+    bed.write_bytes(encoded(tone(1, 300), fmt))
+    assert (await mix_music(tone(1, 300), "wav", bed, **how)).mixed is True
 
 
 @needs_tool
@@ -986,6 +1027,8 @@ async def test_a_playlist_with_an_audio_name_opens_nothing(tmp_path, playlist):
         pytest.skip("this version of the tool refuses the playlist by itself")
     assert await probe_seconds(bed, timeout_s=WAIT) is None
     out = await mix_music(tone(1, 300), "wav", bed, intro_s=1, outro_s=1, levels=LEVELS, timeout_s=WAIT)
-    assert (out.mixed, out.reason) == (False, "failed")
+    assert (out.mixed, out.reason) == (False, "bad_music")
+    assert (await mix_music(text, "wav", tmp_path / "other.wav", intro_s=1, outro_s=1, levels=LEVELS,
+                            timeout_s=WAIT)).reason == "unreadable"
     assert (await apply_voice_filter(text, "wav", "volume=1", timeout_s=WAIT)).reason == "failed"
     assert await probe_seconds(tmp_path / "other.wav", timeout_s=WAIT) == pytest.approx(1.0)

@@ -234,8 +234,9 @@ the sandbox.
 - **the levels** (`MixLevels`): the music alone, the music under the voice, the voice, and the four stretches:
   the fade in, the slide down before the voice, the way back up after it, the fade out. All seven are
   required, and none is worked out from another, so a sound is always somebody's choice;
-- **the music**, as a path to a file the host trusts. The library only makes sure it is a regular file and an
-  audio container; it does not know which folder is yours. Resolve a path a person typed
+- **the music**, as a path to a file the host trusts. The library only makes sure it is a regular file, an
+  audio container and not empty; it does not know which folder is yours. A FLAC or WebM with no length in its
+  header, which is what a pipe leaves, is refused (`bad_music`). Resolve a path a person typed
   (`os.path.realpath`) and refuse one that ends outside your own music folder, before the call;
 - **the filter chain** of a voice, as configuration. Check it with `voice_filter_allowed` where it is saved, so
   a mistake is seen there and not on the first clip;

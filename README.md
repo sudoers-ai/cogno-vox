@@ -104,11 +104,12 @@ sound of its own.
 | `probe_seconds(...) -> float \| None` | `None` |
 
 The reasons are `MIX_REASONS`: `no_tool`, `timeout`, `over_limit`, `bad_music`, `empty` and so on. A clip with
-nothing to hear in it is a failure even when the tool says it went well, and a join refuses one before it
-starts (`unreadable`): the tool would drop the clips after it without a word. `timeout_s` is required and
-covers the whole call; the tool, and whatever it started, is killed when it ends or when the call is
-cancelled. `max_bytes` and `max_seconds` have defaults of 64 MiB and one hour. The clip goes back in the
-format it came in, one of `MIX_FORMATS`.
+nothing to hear in it is a failure even when the tool says it went well, and one that goes into a mix or a
+join is refused before the tool starts (`unreadable`, or `bad_music` for the music): the tool would mix in no
+music, or drop the clips after it, without a word. A FLAC or WebM written to a pipe has no length in its
+header and is refused too: write it to a file. `timeout_s` is required and covers the whole call; the tool,
+and whatever it started, is killed when it ends or when the call is cancelled. `max_bytes` and `max_seconds`
+have defaults of 64 MiB and one hour. The clip goes back in the format it came in, one of `MIX_FORMATS`.
 
 ## Two ways to shape a voice
 
