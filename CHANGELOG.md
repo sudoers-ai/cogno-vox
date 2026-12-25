@@ -29,6 +29,12 @@
   which cue and in which shape, from a finished turn read by attribute; both take a required
   `wrote_for_the_contact` predicate.
 
+### Changed
+
+- **A release is published only after the unit suite passes on it**, and only from a tag that is the version
+  in `pyproject.toml`.
+- **`py.typed` is declared as package data**, and a test looks for it inside a built wheel.
+
 ## 0.1.3
 
 ### Added
