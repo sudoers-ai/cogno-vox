@@ -58,7 +58,7 @@ def pcm_to_opus(pcm: bytes, sample_rate: int = 24000) -> bytes:
         log.warning("ffmpeg not found — returning raw PCM")
         return pcm
     except Exception as exc:
-        log.warning("PCM->Opus conversion error: %s", exc)
+        log.warning("PCM->Opus conversion error: %s", type(exc).__name__)
         return pcm
 
 
@@ -93,5 +93,5 @@ def wav_to_opus(audio: bytes) -> bytes:
         log.warning("ffmpeg not found — WAV->Opus unavailable, failing the tier over")
         return b""
     except Exception as exc:
-        log.warning("WAV->Opus conversion error: %s", exc)
+        log.warning("WAV->Opus conversion error: %s", type(exc).__name__)
         return b""

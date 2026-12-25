@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Security
+
+- **A failed provider call never reports the API key it was made with.** An exception of the HTTP client or
+  of a provider SDK may quote its request, so its text no longer reaches a log line, a raised message or
+  the metrics of a chain: what a failure says is the exception's class and, when the provider answered, the
+  HTTP status. One definition, `cogno_vox.failure`, for every backend.
+  - `event=tier_failed` and the vision lines read `error=<class> status=<code|none>`; `VisionError` for a
+    chain whose tiers all failed names each one the same way (`local:m: ReadTimeout`), with no chained
+    cause.
+  - A custom STT or TTS backend that raises, where the port asks for an empty answer, still fails over;
+    when it was the last one the chain now raises `TranscriptionError` / `SynthesisError`, as it documents.
+  - The encoder, the keyframe extraction, the PDF renderer and the Dia server's 500 name the class too. New
+    log events: `pdf_render_failed` and `pdf_render_unavailable`.
+
 ### Added
 
 - **The voice policy** (`cogno_vox.emotion_policy`, `cogno_vox.delivery_policy`). `will_speak` answers

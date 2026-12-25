@@ -74,6 +74,11 @@ for segment in split_text_for_tts(reply_text):
 `out.fmt` is the container/codec (`opus` by default). `SynthesisError` is raised
 only when every tier fails.
 
+**What a failure says.** The three errors, and every log line about a tier, name the exception's class and
+the HTTP status when there was an answer (`error=HTTPStatusError status=502`), never the exception's text:
+it may quote the request, and the request carries the tier's API key. A tier you write yourself should
+return the empty answer on failure; if it raises, the chain fails over and reports it the same way.
+
 ## What stays in the host
 
 | Concern | Owner |

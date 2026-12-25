@@ -298,8 +298,8 @@ async def test_openai_compat_vision_analyzer_http_exception_returns_none(caplog)
 
         assert res is None
         logs = "\n".join(r.getMessage() for r in caplog.records)
-        assert "vision local:m failed" in logs
-        assert "Conexão recusada" in logs
+        assert "vision local:m failed: error=ConnectError status=none" in logs
+        assert "Conexão recusada" not in logs
 
 
 def test_fallback_vision_analyzer_empty_backends():
@@ -321,7 +321,8 @@ async def test_fallback_vision_analyzer_empty_media_bytes():
 async def test_fallback_vision_analyzer_all_tiers_fail_with_detailed_error_messages():
     """Cobre o tratamento de erros na cadeia de fallback (linhas 229-231 e 233).
     
-    Verifica que uma falha total diz exatamente o que aconteceu em cada tier na mensagem de exceção.
+    Verifica que uma falha total diz o que aconteceu em cada tier: a CLASSE da exceção, nunca o texto
+    dela (``cogno_vox.failure``).
     """
     class FailingBackend1:
         @property
@@ -347,7 +348,8 @@ async def test_fallback_vision_analyzer_all_tiers_fail_with_detailed_error_messa
     msg = str(exc_info.value)
     assert "All vision tiers failed" in msg
     assert "tier1:local: returned empty result" in msg
-    assert "tier2:cloud: Erro de autenticação API Key invalida" in msg
+    assert msg.endswith("tier2:cloud: RuntimeError")
+    assert "invalida" not in msg and exc_info.value.__cause__ is None
 
 
 @pytest.mark.asyncio
@@ -449,34 +451,41 @@ async def test_fallback_chain_degrades_when_cloud_key_missing_or_failed():
 
 @pytest.mark.asyncio
 async def test_byok_api_key_never_leaks_in_logs_or_exceptions(caplog):
-    """Test 9: A chave NUNCA aparece em log, erro ou traço (é BYOK: a chave é do cliente)."""
+    """Test 9: the API key NEVER shows in a log line or an error (it is the customer's key).
+
+    The error is the CLIENT's own: a real transport over an in-process stream, and a key no header can
+    carry. An error written by the test could only hold the text the test put there."""
     import logging
+
+    import httpcore
+
     from cogno_vox.vision import AnthropicVisionAnalyzer, OpenAICompatVisionAnalyzer
 
-    secret_key = "sk-secret-byok-key-999888777666"
+    middle = "secret-byok-key-999888777666"
+    secret_key = f"sk-{middle}\n-tail"
 
-    def failing_handler(request: httpx.Request):
-        raise httpx.ConnectError(f"Connection failed for request: {request.url}")
-
-    transport = httpx.MockTransport(failing_handler)
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool._network_backend = httpcore.AsyncMockBackend([])
 
     async with httpx.AsyncClient(transport=transport) as client:
-        tier_ant = TierConfig(provider="anthropic", model="claude-3-haiku", api_key=secret_key)
-        ant_analyzer = AnthropicVisionAnalyzer(tier_ant, client=client)
+        with pytest.raises(httpx.LocalProtocolError, match=middle):      # armed: the client quotes it
+            await client.post("https://x.invalid", headers={"x-api-key": secret_key})
 
-        with caplog.at_level(logging.WARNING):
-            res1 = await ant_analyzer.analyze(b"FAKE_BYTES", "test.png")
-            assert res1 is None
+        analyzers = [
+            AnthropicVisionAnalyzer(
+                TierConfig(provider="anthropic", model="claude-3-haiku", api_key=secret_key), client=client),
+            OpenAICompatVisionAnalyzer(
+                TierConfig(provider="openai", model="gpt-4o", api_key=secret_key), client=client),
+        ]
+        with caplog.at_level(logging.DEBUG, logger="cogno_vox"):
+            for analyzer in analyzers:
+                assert await analyzer.analyze(b"FAKE_BYTES", "test.png") is None
+            with pytest.raises(VisionError) as failed:
+                await FallbackVisionAnalyzer(analyzers).analyze(b"FAKE_BYTES", "test.png")
 
-        tier_oai = TierConfig(provider="openai", model="gpt-4o", api_key=secret_key)
-        oai_analyzer = OpenAICompatVisionAnalyzer(tier_oai, client=client)
-
-        with caplog.at_level(logging.WARNING):
-            res2 = await oai_analyzer.analyze(b"FAKE_BYTES", "test.png")
-            assert res2 is None
-
-    full_log_text = "\n".join(r.getMessage() for r in caplog.records)
-    assert secret_key not in full_log_text
+    lines = [r.getMessage() for r in caplog.records]
+    assert sum("error=LocalProtocolError" in line for line in lines) == 4
+    assert middle not in "\n".join([*lines, *(repr(r.args) for r in caplog.records), str(failed.value)])
 
 
 @pytest.mark.asyncio

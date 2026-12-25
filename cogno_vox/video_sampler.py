@@ -124,7 +124,7 @@ def extract_keyframes(
             frame_idx += 1
 
     except Exception as exc:
-        logger.warning("video_sampler: keyframe extraction failed: %s", exc)
+        logger.warning("video_sampler: keyframe extraction failed: %s", type(exc).__name__)
         return []
     finally:
         if cap is not None:

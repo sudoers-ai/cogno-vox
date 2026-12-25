@@ -32,6 +32,7 @@ from cogno_homeo import (
     resilient_call,
 )
 
+from cogno_vox.failure import failure_status, failure_text
 from cogno_vox.ports import TranscriberBackend, TranscriptionError
 from cogno_vox.types import SUPPORTED_INPUT_FORMATS, TranscriptionResult
 
@@ -116,7 +117,8 @@ class OpenAICompatTranscriber:
                 resp.raise_for_status()
                 return resp.json().get("text", "")
         except Exception as exc:
-            log.warning("stage=STT event=tier_failed tier=%s error=%s", self.name, exc)
+            log.warning("stage=STT event=tier_failed tier=%s error=%s status=%s",
+                        self.name, type(exc).__name__, failure_status(exc))
             return ""
 
 
@@ -152,9 +154,8 @@ class GeminiTranscriber:
                 ]
             }]
         }
-        # The key goes in the x-goog-api-key HEADER, never the URL query string: httpx embeds the
-        # full URL in its error message, and this except logs the failure — `?key=...` would write
-        # the tenant's BYOK key into the logs on any routine 400/429/5xx (a bad audio note is enough).
+        # The key goes in the x-goog-api-key HEADER, never the URL query string: a URL is what HTTP
+        # clients, proxies and access logs write down.
         url = (
             "https://generativelanguage.googleapis.com/v1beta/"
             f"models/{self._model}:generateContent"
@@ -173,10 +174,8 @@ class GeminiTranscriber:
                         return parts[0].get("text", "").strip()
                 return ""
         except Exception as exc:
-            # log the exception TYPE + status only — str(exc) may still carry a request URL.
-            status = getattr(getattr(exc, "response", None), "status_code", "")
             log.warning("stage=STT event=tier_failed tier=%s error=%s status=%s",
-                        self.name, type(exc).__name__, status)
+                        self.name, type(exc).__name__, failure_status(exc))
             return ""
 
 
@@ -254,7 +253,8 @@ class BedrockTranscriber:
             # boto3 is sync; keep the event loop free under concurrency.
             return await asyncio.to_thread(_call)
         except Exception as exc:
-            log.warning("stage=STT event=tier_failed tier=%s error=%s", self.name, exc)
+            log.warning("stage=STT event=tier_failed tier=%s error=%s status=%s",
+                        self.name, type(exc).__name__, failure_status(exc))
             return ""
 
 
@@ -305,7 +305,14 @@ class FallbackTranscriber:
 
         async def attempt(backend: TranscriberBackend) -> TranscriptionResult:
             t0 = time.perf_counter()
-            text = await backend.transcribe(audio, filename)
+            try:
+                text = await backend.transcribe(audio, filename)
+            except Exception as exc:
+                # The port says ``""`` on failure; a backend that raises instead still fails over, and
+                # what goes up the chain (and to its metrics) is ours, not the text of its exception.
+                log.warning("stage=STT event=tier_failed tier=%s error=%s status=%s",
+                            backend.name, type(exc).__name__, failure_status(exc))
+                raise TranscriptionError(f"{backend.name}: {failure_text(exc)}") from None
             elapsed_ms = (time.perf_counter() - t0) * 1000
             if text:
                 log.info("stage=STT tier=%s ms=%.0f chars=%d",

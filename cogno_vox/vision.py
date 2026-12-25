@@ -15,6 +15,7 @@ from typing import Sequence, Optional
 
 import httpx
 
+from cogno_vox.failure import failure_status, failure_text
 from cogno_vox.ports import VisionAnalyzerBackend, VisionError
 from cogno_vox.types import TierConfig, VisionAnalysisResult
 from cogno_vox.video_sampler import extract_keyframes
@@ -78,10 +79,12 @@ def _prepare_vision_media(
         try:
             import io
             import pypdfium2 as pdfium
-        except ImportError as err:
+        except ImportError:
+            logger.warning("event=pdf_render_unavailable missing=pypdfium2 — a PDF cannot be read as an "
+                           "image. Install `cogno-vox[vision]`.")
             raise VisionError(
                 "PDF vision conversion requires 'pypdfium2'. Please install with: pip install cogno-vox[vision] or pip install pypdfium2"
-            ) from err
+            ) from None
 
         try:
             pdf = pdfium.PdfDocument(media_bytes)
@@ -98,7 +101,11 @@ def _prepare_vision_media(
         except Exception as exc:
             if isinstance(exc, VisionError):
                 raise
-            raise VisionError(f"Failed to render PDF pages for vision analysis: {exc}") from exc
+            # The chain names a failed tier by its exception's class, which from here is always
+            # `VisionError`: this line is where a reader learns what the renderer raised.
+            logger.warning("event=pdf_render_failed error=%s", type(exc).__name__)
+            raise VisionError("Failed to render PDF pages for vision analysis: "
+                              f"{type(exc).__name__}") from None
 
     elif mime.startswith("video/"):
         keyframes = extract_keyframes(media_bytes, max_frames=8)
@@ -262,8 +269,8 @@ class OpenAICompatVisionAnalyzer:
             )
 
         except Exception as exc:
-            # SECURITY (Test 9): NEVER log self._api_key or full headers/payload!
-            logger.warning("vision %s failed: %s", self.name, exc)
+            logger.warning("vision %s failed: error=%s status=%s",
+                           self.name, type(exc).__name__, failure_status(exc))
             return None
         finally:
             if close_client and client is not None:
@@ -367,8 +374,8 @@ class AnthropicVisionAnalyzer:
             )
 
         except Exception as exc:
-            # SECURITY (Test 9): NEVER log self._api_key or full headers/payload!
-            logger.warning("vision %s failed: %s", self.name, exc)
+            logger.warning("vision %s failed: error=%s status=%s",
+                           self.name, type(exc).__name__, failure_status(exc))
             return None
         finally:
             if close_client and client is not None:
@@ -405,7 +412,8 @@ class FallbackVisionAnalyzer:
                     return res
                 errors.append(f"{backend.name}: returned empty result")
             except Exception as exc:
-                logger.warning("vision chain backend %s failed: %s", backend.name, exc)
-                errors.append(f"{backend.name}: {exc}")
+                logger.warning("vision chain backend %s failed: error=%s status=%s",
+                               backend.name, type(exc).__name__, failure_status(exc))
+                errors.append(f"{backend.name}: {failure_text(exc)}")
 
         raise VisionError(f"All vision tiers failed: {'; '.join(errors)}")
