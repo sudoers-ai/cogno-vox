@@ -139,8 +139,10 @@ def create_app(engine: SpeechEngine) -> Any:
         try:
             audio = engine.generate(text)
         except Exception as exc:  # noqa: BLE001 — surface as a 500 the chain fails over
-            log.exception("event=dia_generate_failed")
-            raise HTTPException(status_code=500, detail=str(exc))
+            # The class only, in the line and in the answer: the engine's text may quote the input.
+            log.error("event=dia_generate_failed error=%s", type(exc).__name__)
+            raise HTTPException(status_code=500,
+                                detail=f"generation failed: {type(exc).__name__}") from None
         wav = _to_wav(audio, getattr(engine, "sample_rate", DIA_SAMPLE_RATE))
         log.info("event=dia_speech chars=%d ms=%.0f", len(text), (time.time() - t0) * 1000)
         if req.response_format == "opus":

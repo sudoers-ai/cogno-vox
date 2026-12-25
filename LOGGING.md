@@ -27,3 +27,19 @@ veja `cogno/core/logging.py` no host como referência.
 - **INFO** no marco concluído (transcrição: duração/provedor; síntese: bytes).
 - **DEBUG** em chunking de texto e parâmetros de requisição. O áudio e a
   transcrição são conteúdo de usuário → DEBUG apenas (dev-only).
+- **A failure is `error=<class> status=<code|none>`, on every line that reports one** (`event=tier_failed`,
+  `vision … failed`). An exception of the HTTP client or of a provider SDK may quote the request it is
+  about, and the request carries the caller's API key, so its text is never in a line of this package, nor
+  in a message it raises: `cogno_vox.failure` is the one definition of what a failure says. The failures
+  that are not a call (an encoder, a video, the speech server's `event=dia_generate_failed`) go by the class
+  alone.
+- **`error=CredentialError` is a tier whose API key no request can carry**, refused before there is a request
+  (`cogno_vox.credential`). Nothing was sent, so the client's own loggers have no failed request to describe.
+- **WARNING on `event=pdf_render_failed error=<class>` and `event=pdf_render_unavailable`**, when a PDF
+  cannot be turned into images for a vision tier: what the renderer raised, or that `pypdfium2` is not
+  installed. The chain names a failed tier by its exception's class, and from there that is always
+  `VisionError`; these two lines say why.
+- **The `httpcore` loggers trace each step of a request at DEBUG**, the failed ones with the text of their
+  own exception, and those lines are not this package's. A tier of your own that builds its own headers reads
+  its key with `header_credential` first, for the same reason. A host that turns the root to DEBUG keeps
+  `logging.getLogger("httpcore")` above it.

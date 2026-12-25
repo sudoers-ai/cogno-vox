@@ -378,8 +378,8 @@ def test_extract_keyframes_exception_during_processing_returns_empty(monkeypatch
         assert vs.extract_keyframes(b"bytes_que_falham") == []
 
     logs = "\n".join(r.getMessage() for r in caplog.records)
-    assert "video_sampler: keyframe extraction failed" in logs
-    assert "Erro simulado de processamento de imagem" in logs
+    assert "video_sampler: keyframe extraction failed: RuntimeError" in logs
+    assert "Erro simulado de processamento de imagem" not in logs
 
 
 

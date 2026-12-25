@@ -42,6 +42,9 @@ dev = [
     # fastapi they importorskip and the module shows 0% coverage in CI.
     "fastapi>=0.110",
     "httpx>=0.27",
+    # `test_ci_runs_every_test_file.py` reads the workflows with it. A hard dev dependency and not an
+    # importorskip: a check that skips itself is the thing it checks for.
+    "pyyaml>=6.0",
 ]
 # Provider SDKs — install only what you wire up. The OpenAI-compatible HTTP
 # backends (faster-whisper-server, Kokoro, OpenAI, Groq) need no SDK, just httpx.
@@ -66,6 +69,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["cogno_vox*"]
+
+[tool.setuptools.package-data]
+cogno_vox = ["py.typed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

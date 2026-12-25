@@ -74,6 +74,19 @@ for segment in split_text_for_tts(reply_text):
 `out.fmt` is the container/codec (`opus` by default). `SynthesisError` is raised
 only when every tier fails.
 
+**What a failure says.** The three errors, and every log line about a tier, name the exception's class and
+the HTTP status when there was an answer (`error=HTTPStatusError status=502`), never the exception's text:
+it may quote the request, and the request carries the tier's API key. A tier you write yourself should
+return the empty answer on failure; if it raises, the chain fails over and reports it the same way.
+
+**A key no request can carry is refused before there is a request.** A header takes printable ASCII with no
+space at either end; a line break or a typographic quote pasted with the key is the usual case, and so is
+an empty key for a provider that has no call without one. The tier logs `error=CredentialError` and
+answers empty, the chain goes on to the next, and the HTTP client is never given the key to quote.
+`cogno_vox.credential.header_credential(key)` is the same reading, and raises `CredentialError`
+(`credential_invalid`): ask it when a key is SAVED, which is when somebody is there to correct it, and in
+a tier of your own, before you build its headers.
+
 ## What stays in the host
 
 | Concern | Owner |

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Security
+
+- **A failed provider call never reports the API key it was made with.** An exception of the HTTP client or
+  of a provider SDK may quote its request, so its text no longer reaches a log line, a raised message or
+  the metrics of a chain: what a failure says is the exception's class and, when the provider answered, the
+  HTTP status. One definition, `cogno_vox.failure`, for every backend.
+  - `event=tier_failed` and the vision lines read `error=<class> status=<code|none>`; `VisionError` for a
+    chain whose tiers all failed names each one the same way (`local:m: ReadTimeout`).
+  - A custom STT or TTS backend that raises, where the port asks for an empty answer, still fails over;
+    when it was the last one the chain now raises `TranscriptionError` / `SynthesisError`, as it documents,
+    with no other exception kept behind it (`__cause__` and `__context__` are empty).
+  - The encoder, the keyframe extraction, the PDF renderer and the Dia server's 500 name the class too. New
+    log events: `pdf_render_failed` and `pdf_render_unavailable`.
+- **An API key no request can carry is refused before there is a request.** `cogno_vox.credential` reads it: a
+  header takes printable ASCII with no space at either end. Anything else is `error=CredentialError` on the
+  tier's line and the empty answer of a tier that failed, so the chain goes on to the next. An empty key is
+  refused the same way by the providers that have no call without one (Grok, ElevenLabs, Gemini); a server
+  that needs none is still asked without a header.
+
 ### Added
 
 - **The voice policy** (`cogno_vox.emotion_policy`, `cogno_vox.delivery_policy`). `will_speak` answers
@@ -9,6 +28,12 @@
   not read the turn, so it can be asked before it. `emotion_hint` and `delivery_profile` decide with
   which cue and in which shape, from a finished turn read by attribute; both take a required
   `wrote_for_the_contact` predicate.
+
+### Changed
+
+- **A release is published only after the unit suite passes on it**, and only from a tag that is the version
+  in `pyproject.toml`.
+- **`py.typed` is declared as package data**, and a test looks for it inside a built wheel.
 
 ## 0.1.3
 
