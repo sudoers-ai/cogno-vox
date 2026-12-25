@@ -167,8 +167,9 @@ class MixLevels:
 
 
 class Mixed(NamedTuple):
-    """What :func:`mix_music` returns: the clip, its format as the caller named it, its length in seconds
-    (``None`` when not measured — never 0) and whether the music is in it. ``reason`` is empty when it is."""
+    """What :func:`mix_music` returns: the clip, its format as the caller named it, its length in seconds and
+    whether the music is in it. ``reason`` is empty when it is. ``seconds`` is measured on the clip after the
+    mix, never worked out from what was asked; it is ``None`` when nothing was mixed — never 0."""
 
     audio: bytes
     fmt: str
@@ -409,9 +410,9 @@ def _run(job: _Job, name: str, args: Sequence[str], *, cwd: str) -> str:
 
 
 def _render(job: _Job, inputs: Sequence[str], output: str, *, max_bytes: int,
-            least: float = MIN_OUTPUT_S) -> bytes:
-    """Run ``ffmpeg`` with ``inputs`` (files and filters) into ``output`` and read the file back. Under
-    ``least`` seconds of audio it is a failure.
+            least: float = MIN_OUTPUT_S) -> "tuple[bytes, float]":
+    """Run ``ffmpeg`` with ``inputs`` (files and filters) into ``output`` and read the file back, with the
+    seconds of audio measured in it. Under ``least`` of them it is a failure.
 
     A filter can eat the whole clip, and the tool then writes a header and calls it a success. It is asked
     to fail instead, but not every encoder lets it notice, so the file is measured too."""
@@ -425,7 +426,7 @@ def _render(job: _Job, inputs: Sequence[str], output: str, *, max_bytes: int,
     if length is None or length.held < least:
         raise job.stop(REASON_EMPTY)
     with open(output, "rb") as handle:
-        return handle.read()
+        return handle.read(), length.held
 
 
 def _source(path: str) -> "list[str]":
@@ -537,9 +538,10 @@ async def mix_music(voice: bytes, fmt: str, music_path: Optional[PathArg], *, in
     """Lay one continuous music track under a voice clip (:func:`duck_filter`): it opens for ``intro_s``,
     ducks under the voice and closes for ``outro_s``. A music file shorter than that repeats.
 
-    The clip comes back in the format it came in, and lasts exactly opening + voice + closing. Anything that
-    goes wrong gives the voice back unchanged, ``mixed=False`` and the ``reason``; with no music path, or
-    neither an opening nor a closing, that is simply the answer and nothing is logged.
+    The clip comes back in the format it came in and lasts opening + voice + closing; ``seconds`` is what was
+    measured in it, so an encoder's padding shows. Anything that goes wrong gives the voice back unchanged,
+    ``mixed=False`` and the ``reason``; with no music path, or neither an opening nor a closing, that is simply
+    the answer and nothing is logged.
 
     The voice and the music are measured first. One with no audio in it, or no length in its header (a FLAC or
     WebM written to a pipe: write it to a file), is refused: ``unreadable`` for the voice, ``bad_music`` for
@@ -572,10 +574,10 @@ async def mix_music(voice: bytes, fmt: str, music_path: Optional[PathArg], *, in
                 if _input_length(job, music, cwd=folder) is None:       # the tool would call silence a success
                     raise job.stop(REASON_BAD_MUSIC)
                 graph = duck_filter(opening, closing, spoken.told, levels=levels)
-                clip = _render(job, [*_source(source), "-stream_loop", "-1", *_source(music),
-                                     "-filter_complex", graph, "-map", "[out]"],
-                               os.path.join(folder, f"mix.{ext}"), max_bytes=limit)
-            return Mixed(clip, fmt, total, True)
+                clip, seconds = _render(job, [*_source(source), "-stream_loop", "-1", *_source(music),
+                                              "-filter_complex", graph, "-map", "[out]"],
+                                        os.path.join(folder, f"mix.{ext}"), max_bytes=limit)
+            return Mixed(clip, fmt, seconds, True)
         except _Stop:
             pass                                     # `job` says why
         except Exception as exc:  # noqa: BLE001 — the music never costs the voice
@@ -602,8 +604,9 @@ async def apply_voice_filter(voice: bytes, fmt: str, chain: str, *, timeout_s: f
             audio, ext = _clip(job, voice, limit), _container(job, fmt)
             with _workspace(job, work_dir) as folder:
                 source = _write(folder, f"voice.{ext}", audio)
-                return Filtered(_render(job, [*_source(source), "-af", chain],
-                                        os.path.join(folder, f"filtered.{ext}"), max_bytes=limit), True)
+                treated, _ = _render(job, [*_source(source), "-af", chain],
+                                     os.path.join(folder, f"filtered.{ext}"), max_bytes=limit)
+                return Filtered(treated, True)
         except _Stop:
             pass                                     # `job` says why
         except Exception as exc:  # noqa: BLE001 — a filter never costs the voice
@@ -651,7 +654,7 @@ async def join_clips(clips: Sequence[bytes], fmt: str, *, gap_s: float, sample_r
                 return _render(job, [*inputs, "-filter_complex", _join_filter(len(clips), gap, sample_rate),
                                      "-map", "[out]"],
                                os.path.join(folder, f"joined.{ext}"), max_bytes=limit,
-                               least=max(MIN_OUTPUT_S, MIN_JOIN_SHARE * whole))
+                               least=max(MIN_OUTPUT_S, MIN_JOIN_SHARE * whole))[0]
         except _Stop:
             pass                                     # `job` says why
         except Exception as exc:  # noqa: BLE001 — raised below, outside, so it carries no context

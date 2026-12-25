@@ -106,7 +106,8 @@ for last; do :; done
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     it = Bench(tmp_path)
-    it.tool("ffprobe", """case "$last" in */joined.*) long 900 900000;; *) long 7.0 3000 4000;; esac""")
+    it.tool("ffprobe", """case "$last" in */joined.*) long 900 900000;;
+        */mix.*) long 57.0 56000 500;; *) long 7.0 3000 4000;; esac""")
     it.tool("ffmpeg", """printf 'DONE' > "$last" """)
     monkeypatch.setenv("PATH", str(it.bin))
     return it
@@ -235,7 +236,7 @@ def test_a_length_that_is_not_a_finite_number_is_refused(bad):
 # ── mix_music ─────────────────────────────────────────────────────────────────────────────────────────
 async def test_the_mix_runs_the_tool_once_with_a_list_and_comes_back_whole(bench, caplog):
     out = await mix(bench)
-    assert out == Mixed(b"DONE", "opus", 57.0, True, "")
+    assert out == Mixed(b"DONE", "opus", 56.5, True, "")       # as measured, not 20 + 7 + 30
     args = bench.args()
     folder = Path(bench.note("ffmpeg.cwd"))
     assert args == [
@@ -257,10 +258,9 @@ async def test_the_voice_reaches_the_tool_byte_for_byte(bench):
 
 
 async def test_a_negative_stretch_counts_as_none(bench):
-    out = await mix(bench, intro_s=-3)
-    assert out.mixed is True and out.seconds == 37.0
-    out = await mix(bench, outro_s=-3)
-    assert out.mixed is True and out.seconds == 27.0
+    for none, meant in (({"intro_s": -3}, (0, 30, 7)), ({"outro_s": -3}, (20, 0, 7))):
+        assert (await mix(bench, **none)).mixed is True
+        assert duck_filter(*meant, levels=LEVELS) in bench.args()
 
 
 @pytest.mark.parametrize("nothing", [
@@ -272,8 +272,18 @@ async def test_nothing_asked_is_an_answer_and_not_a_problem(bench, caplog, nothi
 
 
 async def test_only_an_opening_or_only_a_closing_is_still_a_mix(bench):
-    assert (await mix(bench, intro_s=0)).seconds == 37.0
-    assert (await mix(bench, outro_s=0)).seconds == 27.0
+    for none, meant in (({"intro_s": 0}, (0, 30, 7)), ({"outro_s": 0}, (20, 0, 7))):
+        assert (await mix(bench, **none)).mixed is True
+        assert duck_filter(*meant, levels=LEVELS) in bench.args()
+
+
+@pytest.mark.parametrize("does, seconds", [("long 57.0 3000", 3.0), ("long 57.0 250", 0.25),
+                                           ("long 480.2 57000 6", 57.006)],
+                         ids=["shorter", "the-shortest", "a-wrong-header"])
+async def test_the_seconds_of_a_mix_are_the_ones_in_the_clip(bench, does, seconds):
+    says_of_the_output(bench, does)
+    out = await mix(bench)
+    assert out.mixed is True and out.seconds == pytest.approx(seconds)
 
 
 @pytest.mark.parametrize("wrong, reason", [
@@ -836,7 +846,7 @@ async def test_every_container_the_mixer_names_is_accepted(bench):
 
 
 async def test_a_result_shows_its_size_and_never_its_bytes(bench):
-    assert repr(await mix(bench)) == "Mixed(audio=<4 bytes>, fmt='opus', seconds=57.0, mixed=True, reason='')"
+    assert repr(await mix(bench)) == "Mixed(audio=<4 bytes>, fmt='opus', seconds=56.5, mixed=True, reason='')"
     assert repr(await treat(bench)) == "Filtered(audio=<4 bytes>, applied=True, reason='')"
     assert "<0 bytes>" in repr(await mix(bench, voice=None))
     assert "<0 bytes>" in repr(await treat(bench, voice=None))
@@ -885,7 +895,7 @@ async def test_the_music_is_loud_alone_low_under_the_voice_and_ends_in_silence(t
                           work_dir=tmp_path / "work")
     assert out.mixed is True and out.seconds == 10.0
     heard = samples_of(out.audio)
-    assert abs(len(heard) / RATE - 10) < 0.05
+    assert out.seconds == len(heard) / RATE
     alone = 0.5 / math.sqrt(2)
     assert loudness(heard, 1.25, 2.75) == pytest.approx(alone, rel=0.05)
     assert loudness(heard, 4.1, 5.9) == pytest.approx(alone / 2, rel=0.05)
@@ -987,6 +997,15 @@ async def test_a_good_join_is_not_refused_in_any_container(fmt):
     joined = await join_clips([encoded(sound, fmt), encoded(late, fmt)], fmt, gap_s=0.5, sample_rate=RATE,
                               timeout_s=WAIT)
     assert len(samples_of(joined)) / RATE == pytest.approx(5.5, abs=0.4)       # with the padding of three encodings
+
+
+@needs_tool
+@pytest.mark.parametrize("fmt", CONTAINERS)
+async def test_the_seconds_of_a_mix_match_the_clip_in_any_container(tmp_path, fmt):
+    bed = tmp_path / "bed.wav"
+    bed.write_bytes(tone(1, 300))
+    out = await mix_music(encoded(tone(1, 300), fmt), fmt, bed, intro_s=1, outro_s=1, levels=LEVELS, timeout_s=WAIT)
+    assert out.mixed is True and out.seconds == pytest.approx(len(samples_of(out.audio)) / RATE, abs=0.1)
 
 
 @needs_tool

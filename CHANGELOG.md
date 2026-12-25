@@ -35,6 +35,7 @@
     `fade_out_s`), all required and none derived from another; `duck_filter` is the same mix as text, for a
     test that runs nothing. Anything that goes wrong gives the voice back with a `reason`, and that includes
     a voice (`unreadable`) or a music (`bad_music`) with no audio in it, or no length in its header.
+    `Mixed.seconds` is the length measured in the clip, or `None`; never the one that was asked for.
   - `apply_voice_filter` runs an `ffmpeg` audio chain over a voice, with the same rule. A chain names only
     filters in `VOICE_FILTERS`; `voice_filter_allowed` checks one where it is configured.
   - `join_clips` joins clips with a pause between two, or raises `JoinError` with a `reason`. Each clip is measured
