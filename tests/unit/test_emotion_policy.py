@@ -139,6 +139,7 @@ def test_a_predicate_that_raises_falls_back_to_the_surviving_attempt(survivor, e
 # ── defensive on a partial turn ───────────────────────────────────────────
 
 @pytest.mark.parametrize("partial", [object(), SimpleNamespace(intent=None),
-                                     SimpleNamespace(intent=SimpleNamespace(sentiment=None))])
+                                     SimpleNamespace(intent=SimpleNamespace(sentiment=None))],
+                         ids=["bare-object", "no-intent", "no-sentiment"])
 def test_a_partial_turn_is_plain(partial):
     assert hint(partial) == ""
