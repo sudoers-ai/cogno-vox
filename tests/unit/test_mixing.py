@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -47,6 +48,8 @@ HUGE = 10 ** 400                 # an integer no float can hold
 CHAIN = "lowpass=f=4000,tremolo=f=5"
 # Written out, not read from the module: a shorter list there has to fail here.
 READERS = "aac,aiff,amr,caf,flac,matroska,mov,mp3,ogg,w64,wav"
+MEASURE = ["-v", "quiet", "-format_whitelist", READERS, "-select_streams", "a:0", "-show_entries",
+           "packet=duration:stream=time_base:format=duration", "-of", "csv"]
 CONTAINERS = ("opus", "ogg", "mp3", "wav", "flac", "m4a", "aac", "webm")
 
 needs_tool = pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -72,6 +75,13 @@ printf '%s\\n' "$@" '' >> '{self.notes}/{name}.calls'
 /usr/bin/env > '{self.notes}/{name}.env'
 pwd > '{self.notes}/{name}.cwd'
 echo $$ > '{self.notes}/{name}.pid'
+asked="$*"
+long() {{       # the header's seconds, then the thousandths of a second of each packet
+    case "$asked" in *packet=*) ;; *) echo "$1"; return;; esac
+    header="$1"; shift
+    for ticks; do echo "packet,$ticks"; done
+    printf 'stream,1/1000\\n\\nformat,%s\\n' "$header"
+}}
 for last; do :; done
 {does}
 """)
@@ -96,7 +106,7 @@ for last; do :; done
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     it = Bench(tmp_path)
-    it.tool("ffprobe", "echo 7.0")
+    it.tool("ffprobe", """case "$last" in */joined.*) long 900 900000;; *) long 7.0 3000 4000;; esac""")
     it.tool("ffmpeg", """printf 'DONE' > "$last" """)
     monkeypatch.setenv("PATH", str(it.bin))
     return it
@@ -121,6 +131,7 @@ async def join_reason(bench, *args, **changes):
     with pytest.raises(JoinError) as caught:
         await join(bench, *args, **changes)
     assert caught.value.__context__ is None and str(caught.value) == caught.value.reason
+    assert caught.value.index is None
     return caught.value.reason
 
 
@@ -235,7 +246,8 @@ async def test_the_mix_runs_the_tool_once_with_a_list_and_comes_back_whole(bench
         "-vn", "-fs", str(64 * 1024 * 1024), f"{folder}/mix.opus"]
     assert bench.calls("ffprobe") == [                  # what goes in, then what came out
         ["-v", "quiet", "-format_whitelist", READERS, "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", f"{folder}/{name}.opus"] for name in ("voice", "mix")]
+         "-of", "default=noprint_wrappers=1:nokey=1", f"{folder}/voice.opus"],
+        [*MEASURE, f"{folder}/mix.opus"]]
     assert folder.parent == bench.work and folder.name.startswith("cogno-vox-mix-") and bench.left() == []
     assert caplog.records == []
 
@@ -295,11 +307,11 @@ async def test_the_limits_are_inclusive(bench):
 
 async def test_the_default_ceilings_are_the_documented_ones(bench):
     assert (mixing.MAX_BYTES, mixing.MAX_SECONDS, mixing.MAX_INTRO_S, mixing.MAX_CLIPS, mixing.MAX_TIMEOUT_S,
-            mixing.MAX_GAIN, mixing.MIN_GAP_S, mixing.MIN_OUTPUT_S) == (
-                64 * 1024 * 1024, 3600, 600, 64, 3600, 10, 0.001, 0.25)
-    bench.tool("ffprobe", "echo 3550")
+            mixing.MAX_GAIN, mixing.MIN_GAP_S, mixing.MIN_OUTPUT_S, mixing.MIN_JOIN_SHARE) == (
+                64 * 1024 * 1024, 3600, 600, 64, 3600, 10, 0.001, 0.25, 0.9)
+    bench.tool("ffprobe", "long 3550 3550000")
     assert (await mix(bench)).mixed is True                     # 20 + 3550 + 30
-    bench.tool("ffprobe", "echo 3550.5")
+    bench.tool("ffprobe", "long 3550.5 3550500")
     assert (await mix(bench)).reason == "over_limit"
 
 
@@ -348,13 +360,14 @@ async def test_a_tool_that_fails_never_costs_the_voice_and_its_words_are_not_log
 
 def says_of_the_output(bench, does: str) -> None:
     """A probe that knows the clips that go in and has ``does`` to say of the one that comes out."""
-    bench.tool("ffprobe", f"""case "$last" in */voice.*) echo 7.0;; *) {does};; esac""")
+    bench.tool("ffprobe", f"""case "$last" in */voice.*|*/clip*.*) long 0.1 100;; *) {does};; esac""")
 
 
 @pytest.mark.parametrize("does, reason, detail", [
-    ("echo N/A", "empty", "-"), ("echo 0.000000", "empty", "-"), ("echo 0.249", "empty", "-"),
-    ("echo", "empty", "-"), ("exit 1", "failed", "exit:1")],
-    ids=["no-length", "zero", "only-padding", "no-answer", "not-audio"])
+    ("long N/A", "empty", "-"), ("long 0.000000", "empty", "-"), ("long 0.249 249", "empty", "-"),
+    ("long 7.0", "empty", "-"), ("long 7.0 249", "empty", "-"), ("echo", "empty", "-"),
+    ("exit 1", "failed", "exit:1")],
+    ids=["no-length", "zero", "only-padding", "a-promise", "a-longer-promise", "no-answer", "not-audio"])
 async def test_a_header_with_nothing_behind_it_is_a_failure_whatever_the_exit_code(bench, caplog, does, reason,
                                                                                   detail):
     says_of_the_output(bench, does)                     # the tool itself says it went well and wrote a file
@@ -368,9 +381,9 @@ async def test_a_header_with_nothing_behind_it_is_a_failure_whatever_the_exit_co
 
 
 async def test_the_shortest_clip_that_is_a_clip(bench):
-    says_of_the_output(bench, "echo 0.25")
+    says_of_the_output(bench, "long 0.25 250")
     assert (await mix(bench)).mixed is True and (await treat(bench)).applied is True
-    assert await join(bench) == b"DONE"
+    assert await join(bench, gap_s=0) == b"DONE"
 
 
 async def test_a_clip_that_reaches_the_ceiling_is_a_cut_clip_and_is_refused(bench):
@@ -456,7 +469,7 @@ async def test_the_deadline_covers_the_whole_call_and_not_each_process(bench, mo
             return None, ""
         if "ffprobe" not in argv[0]:
             Path(argv[-1]).write_bytes(b"DONE")
-        return 0, "7.0\n"
+        return 0, "packet,7000\nstream,1/1000\nformat,7.0\n" if "csv" in argv else "7.0\n"
 
     monkeypatch.setattr(mixing, "_execute", execute)
     assert (await mix(bench, timeout_s=10)).mixed is True
@@ -680,6 +693,58 @@ async def test_each_clip_is_the_one_it_was(bench):
     assert await join(bench, [b"ONE", bytearray(b"TWO")]) == b"ONETWO"
 
 
+def says_of_the_clips(bench, *each: str, joined: str = "long 900 900000") -> None:
+    """A probe with one thing to say of each clip, and one of the clip they become."""
+    says = " ".join(f"*/clip{i}.*) {does};;" for i, does in enumerate(each))
+    bench.tool("ffprobe", f"""case "$last" in {says} *) {joined};; esac""")
+
+
+@pytest.mark.parametrize("does", ["long N/A", "long 0.000000", "long 7.0", "long 7.0 0", "long 7.0 N/A",
+                                  "long N/A 7000", "echo", "echo 7.0", "exit 1"],
+                         ids=["header-only", "zero", "a-promise", "packets-of-nothing", "packets-of-no-length",
+                              "no-length-in-the-header", "no-answer", "another-answer", "not-audio"])
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["first", "middle", "last"])
+async def test_a_clip_with_nothing_in_it_is_refused_by_its_number(bench, caplog, does, at):
+    """The tool joins it, loses the clips after it and exits 0: what comes out cannot say what is missing."""
+    each = ["long 7.0 7000"] * 3
+    each[at] = does
+    says_of_the_clips(bench, *each)
+    with pytest.raises(JoinError) as caught:
+        await join(bench, [b"ONE", b"TWO", b"SIX"])
+    assert (caught.value.reason, caught.value.index) == ("unreadable", at)
+    assert str(caught.value) == f"unreadable clip:{at}" and caught.value.__context__ is None
+    assert [r.getMessage() for r in caplog.records] == [
+        f"stage=MIX event=clip_join_failed reason=unreadable detail=clip:{at}"]
+    assert not bench.ran() and bench.left() == []
+
+
+async def test_each_clip_is_measured_before_the_tool_joins_them(bench):
+    await join(bench)
+    folder = bench.note("ffmpeg.cwd")
+    assert bench.calls("ffprobe") == [[*MEASURE, f"{folder}/{name}.opus"] for name in ("clip0", "clip1", "joined")]
+
+
+@pytest.mark.parametrize("gap, joined, whole", [
+    (4, "long 16.2 16200", True), (4, "long 16.199 16199", False), (4, "long 18 7000", False),
+    (0, "long 12.6 12600", True), (0, "long 12.599 12599", False), (0.0009, "long 12.6 12600", True)],
+    ids=["nine-tenths", "less", "less-than-promised", "no-pause", "no-pause-less", "too-short-a-pause"])
+async def test_a_join_that_lost_a_part_is_refused(bench, caplog, gap, joined, whole):
+    # 7 seconds of audio in each clip, whatever its header guesses
+    says_of_the_clips(bench, "long 48.3 3000 4000", "long 5.4 7000", joined=joined)
+    if whole:
+        assert await join(bench, gap_s=gap) == b"DONE" and caplog.records == []
+    else:
+        assert await join_reason(bench, gap_s=gap) == "empty"
+        assert [r.getMessage() for r in caplog.records] == [
+            "stage=MIX event=clip_join_failed reason=empty detail=-"]
+    assert bench.left() == []
+
+
+async def test_time_that_ends_while_a_clip_is_measured_is_a_timeout_and_not_a_bad_clip(bench):
+    says_of_the_clips(bench, "long 7.0 7000", "exec /bin/sleep 45")
+    assert await join_reason(bench, timeout_s=1.25) == "timeout"
+
+
 async def test_no_pause_is_no_filter_because_a_zero_pad_never_ends(bench):
     for gap, there in ((0, False), (0.0009, False), (0.001, True)):
         await join(bench, gap_s=gap)
@@ -725,7 +790,7 @@ async def test_the_highest_and_the_lowest_rate(bench):
 
 def test_a_join_error_is_a_vox_error_with_a_known_reason():
     assert issubclass(JoinError, VoxError)
-    assert JoinError("timeout").reason == "timeout"
+    assert JoinError("timeout").reason == "timeout" and JoinError("timeout").index is None
     assert JoinError("/some/path").reason == "failed" and "/some/path" not in str(JoinError("/some/path"))
 
 
@@ -826,6 +891,61 @@ async def test_two_clips_and_the_silence_between_them(tmp_path):
     assert loudness(heard, 0.1, 0.85) > 0.25 and loudness(heard, 1.05, 1.45) == 0 and loudness(heard, 1.6, 2.4) > 0.25
     close = await join_clips([tone(1, 300), tone(1, 500)], "wav", gap_s=0, sample_rate=RATE, timeout_s=WAIT)
     assert abs(len(samples_of(close)) / RATE - 2) < 0.01
+
+
+def header_only(fmt: str, folder: Path) -> bytes:
+    """What an encoder leaves when nothing reaches it."""
+    path = folder / f"header.{fmt}"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-t", "0", str(path)], input=tone(1, 300), check=True)
+    return path.read_bytes()
+
+
+def encoded(clip: bytes, fmt: str, *how: str) -> bytes:
+    """A clip in another container, written to a file so that its header can be completed."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / f"clip.{fmt}"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", "-", *how, str(path)], input=clip, check=True)
+        return path.read_bytes()
+
+
+@needs_tool
+@pytest.mark.parametrize("fmt", ["wav", "flac"])
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["first", "middle", "last"])
+async def test_a_header_among_the_clips_loses_none_in_silence(tmp_path, fmt, at):
+    good = encoded(tone(1, 300), fmt)
+    clips = [good, good]
+    clips.insert(at, header_only(fmt, tmp_path))
+    with pytest.raises(JoinError) as caught:
+        await join_clips(clips, fmt, gap_s=0.5, sample_rate=RATE, timeout_s=WAIT, work_dir=tmp_path / "work")
+    assert (caught.value.reason, caught.value.index) == ("unreadable", at)
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+@needs_tool
+async def test_a_header_that_promises_audio_it_does_not_have_is_refused(tmp_path):
+    clip = encoded(tone(1, 300), "flac")
+    end = 4                                             # after the mark: blocks, the last one flagged
+    while True:
+        last, size = clip[end] & 0x80, int.from_bytes(clip[end + 1:end + 4], "big")
+        end += 4 + size
+        if last:
+            break
+    (tmp_path / "promise.flac").write_bytes(clip[:end])
+    assert await probe_seconds(tmp_path / "promise.flac", timeout_s=WAIT) == 1.0
+    with pytest.raises(JoinError) as caught:
+        await join_clips([clip, clip[:end]], "flac", gap_s=0, sample_rate=RATE, timeout_s=WAIT)
+    assert (caught.value.reason, caught.value.index) == ("unreadable", 1)
+
+
+@needs_tool
+@pytest.mark.parametrize("fmt", CONTAINERS)
+async def test_a_good_join_is_not_refused_in_any_container(fmt):
+    """The second clip opens in silence: with no header to read, the tool takes it for several times longer."""
+    sound, silence = tone(1, 300), tone(3, 300, loud=0)
+    late = await join_clips([silence, sound], "wav", gap_s=0, sample_rate=RATE, timeout_s=WAIT)
+    joined = await join_clips([encoded(sound, fmt), encoded(late, fmt)], fmt, gap_s=0.5, sample_rate=RATE,
+                              timeout_s=WAIT)
+    assert len(samples_of(joined)) / RATE == pytest.approx(5.5, abs=0.4)       # with the padding of three encodings
 
 
 @needs_tool

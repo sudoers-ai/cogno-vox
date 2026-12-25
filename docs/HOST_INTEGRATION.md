@@ -248,10 +248,10 @@ the sandbox.
 music or the tool: they give the voice back and say why. `no_music` and `no_filter` are answers: nothing was
 asked. Any other `reason` is a failure, and the clip is the voice alone. A host that records a clip once and
 serves it afterwards should refuse to store that one, and show the `reason`, or the failure stays there for
-good. `join_clips` raises `JoinError` instead. All of them raise `ValueError` for a setting that is not a
-sensible number, before anything runs. The log lines are WARNING, listed in `LOGGING.md`, and carry a reason
-and an exit code or an exception's class.
+good. `join_clips` raises `JoinError` instead; with `unreadable`, its `index` says which clip (the first is
+0). All of them raise `ValueError` for a setting that is not a sensible number, before anything runs. The log
+lines are WARNING, listed in `LOGGING.md`, and carry a reason and an exit code or an exception's class.
 
 The work runs in the event loop's default thread pool, one thread per call. A host that records many clips at
-once should limit how many it starts: each is an `ffmpeg` process. Cancelling a call stops the wait at once and
-kills its process within a fraction of a second.
+once should limit how many it starts: each is an `ffmpeg` process. Cancelling a call stops the wait at once
+and kills its process within a fraction of a second.

@@ -36,9 +36,13 @@
     test that runs nothing. Anything that goes wrong gives the voice back with a `reason`.
   - `apply_voice_filter` runs an `ffmpeg` audio chain over a voice, with the same rule. A chain names only
     filters in `VOICE_FILTERS`; `voice_filter_allowed` checks one where it is configured.
-  - `join_clips` joins clips with a pause between two, or raises `JoinError` with a `reason`.
+  - `join_clips` joins clips with a pause between two, or raises `JoinError` with a `reason`. Each clip is measured
+    before it is used: one that is only a header is refused as `unreadable`, with its `index`, and so is a
+    FLAC or WebM with no length in its header. A join shorter than `MIN_JOIN_SHARE` of its clips and pauses
+    is refused as `empty`.
   - `probe_seconds` and `mime_for_format`: a file's length, a container's `Content-Type`.
-  - What the tool wrote is measured before it is believed: a header with nothing to hear in it, which is what
+  - What the tool wrote is measured before it is believed, by the audio in the file and not by what its
+    header says: a header with nothing to hear in it, which is what
     silence removal leaves of a quiet voice, is a failure (`empty`) and never a success.
   - Each call has a required `timeout_s` for all its work, runs in a thread, writes only in a temporary
     folder and refuses a playlist under an audio name. At the deadline, or when the call is cancelled, the

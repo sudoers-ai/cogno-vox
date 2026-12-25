@@ -100,14 +100,15 @@ sound of its own.
 | --- | --- |
 | `mix_music(...) -> Mixed` | the voice comes back unchanged, `mixed=False` and a `reason` |
 | `apply_voice_filter(...) -> Filtered` | the voice comes back unchanged, `applied=False` and a `reason` |
-| `join_clips(...) -> bytes` | raises `JoinError(reason)`: some of the clips are not the clip |
+| `join_clips(...) -> bytes` | raises `JoinError`, with a `reason` and, for a clip that cannot be read, its `index`: some of the clips are not the clip |
 | `probe_seconds(...) -> float \| None` | `None` |
 
 The reasons are `MIX_REASONS`: `no_tool`, `timeout`, `over_limit`, `bad_music`, `empty` and so on. A clip with
-nothing to hear in it is a failure even when the tool says it went well. `timeout_s` is required and covers
-the whole call; the tool, and whatever it started, is killed when it ends or when the call is cancelled.
-`max_bytes` and `max_seconds` have defaults of 64 MiB and one hour. The clip goes back in the format it came
-in, one of `MIX_FORMATS`.
+nothing to hear in it is a failure even when the tool says it went well, and a join refuses one before it
+starts (`unreadable`): the tool would drop the clips after it without a word. `timeout_s` is required and
+covers the whole call; the tool, and whatever it started, is killed when it ends or when the call is
+cancelled. `max_bytes` and `max_seconds` have defaults of 64 MiB and one hour. The clip goes back in the
+format it came in, one of `MIX_FORMATS`.
 
 ## Two ways to shape a voice
 

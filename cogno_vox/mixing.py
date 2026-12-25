@@ -18,8 +18,9 @@ What every call guarantees:
 1. **a deadline** — ``timeout_s`` is required and covers the whole call. The work runs in a thread, so the
    event loop stays free. When the deadline passes, or the call is cancelled, the tool is killed with
    everything it started;
-2. **a clip and not a header** — the exit code is not believed: what the tool wrote is measured, and a file
-   with nothing to hear in it (shorter than :data:`MIN_OUTPUT_S`) is a failure;
+2. **a clip and not a header** — neither the exit code nor a header is believed: the audio in the file the
+   tool wrote is measured, and one with nothing to hear in it (shorter than :data:`MIN_OUTPUT_S`) is a
+   failure. A join measures each clip before it uses it, and the result against all of them;
 3. **ceilings** — bytes in, bytes out (the tool stops writing at the ceiling) and seconds of audio;
 4. **files** — written only inside a private temporary folder, removed at the end; ``work_dir`` says where
    that folder is made (the system's temporary folder when ``None``). A path from the caller must be a
@@ -68,9 +69,9 @@ REASON_BAD_MUSIC = "bad_music"      # the music path is not a regular file
 REASON_BAD_LENGTH = "bad_length"    # an opening or closing that is not a finite number
 REASON_BAD_FILTER = "bad_filter"    # a filter chain outside VOICE_FILTERS, or with quoting in it
 REASON_OVER_LIMIT = "over_limit"    # bytes, seconds or clips over a ceiling
-REASON_UNREADABLE = "unreadable"    # the voice's length cannot be read
+REASON_UNREADABLE = "unreadable"    # the voice, or a clip to join, has no audio or no length in its header
 REASON_TIMEOUT = "timeout"          # the deadline ended the work (the tool was killed)
-REASON_EMPTY = "empty"              # the tool said it went well and left nothing to hear
+REASON_EMPTY = "empty"              # the tool said it went well and left nothing to hear, or lost part of a join
 REASON_FAILED = "failed"            # the tool refused the input or had nothing to write, or the disk failed
 MIX_REASONS: "frozenset[str]" = frozenset({
     REASON_NO_MUSIC, REASON_NO_FILTER, REASON_NO_TOOL, REASON_NO_AUDIO, REASON_BAD_FORMAT, REASON_BAD_MUSIC,
@@ -105,6 +106,8 @@ MAX_GAIN = 10.0
 MIN_GAP_S = 0.001
 #: The shortest clip the tool may give back. Under it a container can hold nothing but its encoder's padding.
 MIN_OUTPUT_S = 0.25
+#: The least of a join that must come out, as a share of its clips and pauses: under it a clip was lost.
+MIN_JOIN_SHARE = 0.9
 
 _MAX_CHAIN_CHARS = 2000
 _MAX_SAMPLE_RATE = 192_000
@@ -122,12 +125,13 @@ _MIME_BY_FORMAT = {"opus": "audio/ogg", "ogg": "audio/ogg", "mp3": "audio/mpeg",
 
 
 class JoinError(VoxError):
-    """Clips that could not be joined. ``reason`` is one of :data:`MIX_REASONS`; the message carries no
-    path and no byte of a clip."""
+    """Clips that could not be joined. ``reason`` is one of :data:`MIX_REASONS`; ``index`` says which clip
+    could not be read, counting from 0, and is ``None`` when the reason is not about one clip. The message
+    carries no path and no byte of a clip."""
 
-    def __init__(self, reason: str) -> None:
-        self.reason = reason if reason in MIX_REASONS else REASON_FAILED
-        super().__init__(self.reason)
+    def __init__(self, reason: str, index: Optional[int] = None) -> None:
+        self.reason, self.index = reason if reason in MIX_REASONS else REASON_FAILED, index
+        super().__init__(self.reason if index is None else f"{self.reason} clip:{index}")
 
 
 @dataclass(frozen=True)
@@ -314,6 +318,15 @@ class _Stop(Exception):
     """The work ended early. It says nothing itself: the :class:`_Job` it ended says why."""
 
 
+class _Unhappy(_Stop):
+    """The tool ran to its end and gave an exit code that is not zero."""
+
+
+class _Length(NamedTuple):
+    told: float     # the seconds the file's header gives
+    held: float     # the seconds of audio that are in the file
+
+
 class _Job:
     """The work of one call: until when, whether anybody still waits for it, and why it ended early."""
 
@@ -321,6 +334,7 @@ class _Job:
         self.until = _deadline(timeout_s)
         self.dropped = threading.Event()        # set by the event loop when the call is over
         self.reason, self.detail = "", "-"
+        self.clip: Optional[int] = None         # which clip of a join the reason is about
 
     def left(self) -> float:
         """The seconds this work still has: none once the deadline passed or the caller gave up."""
@@ -388,12 +402,15 @@ def _run(job: _Job, name: str, args: Sequence[str], *, cwd: str) -> str:
     if code is None:
         raise job.stop(REASON_FAILED, "cancelled") if job.dropped.is_set() else job.stop(REASON_TIMEOUT)
     if code != 0:
-        raise job.stop(REASON_FAILED, f"exit:{code}")
+        job.stop(REASON_FAILED, f"exit:{code}")
+        raise _Unhappy
     return printed
 
 
-def _render(job: _Job, inputs: Sequence[str], output: str, *, max_bytes: int) -> bytes:
-    """Run ``ffmpeg`` with ``inputs`` (files and filters) into ``output`` and read the file back.
+def _render(job: _Job, inputs: Sequence[str], output: str, *, max_bytes: int,
+            least: float = MIN_OUTPUT_S) -> bytes:
+    """Run ``ffmpeg`` with ``inputs`` (files and filters) into ``output`` and read the file back. Under
+    ``least`` seconds of audio it is a failure.
 
     A filter can eat the whole clip, and the tool then writes a header and calls it a success. It is asked
     to fail instead, but not every encoder lets it notice, so the file is measured too."""
@@ -403,8 +420,8 @@ def _render(job: _Job, inputs: Sequence[str], output: str, *, max_bytes: int) ->
     size = os.path.getsize(output)
     if size >= max_bytes:                           # the tool stops there: the clip is cut
         raise job.stop(REASON_OVER_LIMIT)
-    seconds = _measure(job, output, cwd=folder) if size else None
-    if seconds is None or seconds < MIN_OUTPUT_S:
+    length = _length(job, output, cwd=folder) if size else None
+    if length is None or length.held < least:
         raise job.stop(REASON_EMPTY)
     with open(output, "rb") as handle:
         return handle.read()
@@ -423,6 +440,32 @@ def _measure(job: _Job, path: str, *, cwd: str) -> Optional[float]:
     except ValueError:
         return None
     return seconds if seconds is not None and seconds >= 0 else None
+
+
+def _length(job: _Job, path: str, *, cwd: str) -> Optional[_Length]:
+    """What a file holds, packet by packet; ``None`` for no audio at all or no length in the header.
+
+    A header is not enough. It can promise audio that is not there, and in a container without one (raw
+    AAC, some MP3) the tool guesses the length from the first bytes, several times too long or too short."""
+    printed = _run(job, "ffprobe", ["-v", "quiet", "-format_whitelist", _DEMUXERS, "-select_streams", "a:0",
+                                    "-show_entries", "packet=duration:stream=time_base:format=duration",
+                                    "-of", "csv", path], cwd=cwd)
+    # A packet with no length of its own says N/A and is not counted.
+    ticks = sum(int(count) for count in re.findall(r"^packet,(\d+)", printed, re.M))
+    unit = re.search(r"^stream,(\d+)/([1-9]\d*)", printed, re.M)
+    header = re.search(r"^format,(\d+(?:\.\d+)?)$", printed, re.M)
+    if unit is None or header is None:
+        return None
+    length = _Length(float(header[1]), ticks * int(unit[1]) / int(unit[2]))
+    return length if length.told > 0 and length.held > 0 else None
+
+
+def _input_length(job: _Job, path: str, *, cwd: str) -> Optional[_Length]:
+    """The same for a file that goes in: one the tool cannot read has no length either."""
+    try:
+        return _length(job, path, cwd=cwd)
+    except _Unhappy:
+        return None
 
 
 def _regular_file(path: PathArg) -> Optional[str]:
@@ -568,7 +611,10 @@ async def join_clips(clips: Sequence[bytes], fmt: str, *, gap_s: float, sample_r
                      work_dir: Optional[PathArg] = None, max_bytes: int = MAX_BYTES) -> bytes:
     """Join clips of one format, in order, into one mono clip at ``sample_rate``, with ``gap_s`` of silence
     between two of them (under :data:`MIN_GAP_S`, none). Raises :class:`JoinError` for anything else than
-    the whole clip; ``max_bytes`` counts the clips together."""
+    the whole clip; ``max_bytes`` counts the clips together.
+
+    Each clip is measured first: one with no audio in it, or no length in its header (a FLAC or WebM written
+    to a pipe), is refused as ``unreadable`` with its ``index``."""
     job, limit = _Job(timeout_s), _ceiling(max_bytes)
     gap = _setting("gap_s", gap_s, MAX_INTRO_S)
     if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) \
@@ -586,11 +632,19 @@ async def join_clips(clips: Sequence[bytes], fmt: str, *, gap_s: float, sample_r
                 room -= len(_clip(job, clip, room))
             with _workspace(job, work_dir) as folder:
                 inputs: "list[str]" = []
+                whole = gap * (len(clips) - 1) if gap >= MIN_GAP_S else 0.0
                 for i, clip in enumerate(clips):
-                    inputs += _source(_write(folder, f"clip{i}.{ext}", clip))
+                    path = _write(folder, f"clip{i}.{ext}", clip)
+                    length = _input_length(job, path, cwd=folder)
+                    if length is None:                # the tool would drop the clips after it and say nothing
+                        job.clip = i
+                        raise job.stop(REASON_UNREADABLE, f"clip:{i}")
+                    whole += length.held
+                    inputs += _source(path)
                 return _render(job, [*inputs, "-filter_complex", _join_filter(len(clips), gap, sample_rate),
                                      "-map", "[out]"],
-                               os.path.join(folder, f"joined.{ext}"), max_bytes=limit)
+                               os.path.join(folder, f"joined.{ext}"), max_bytes=limit,
+                               least=max(MIN_OUTPUT_S, MIN_JOIN_SHARE * whole))
         except _Stop:
             pass                                     # `job` says why
         except Exception as exc:  # noqa: BLE001 — raised below, outside, so it carries no context
@@ -600,5 +654,5 @@ async def join_clips(clips: Sequence[bytes], fmt: str, *, gap_s: float, sample_r
 
     joined = await _off_loop(job, work)
     if job.reason:
-        raise JoinError(job.reason)
+        raise JoinError(job.reason, job.clip)
     return joined
