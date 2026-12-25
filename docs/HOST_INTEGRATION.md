@@ -255,4 +255,6 @@ lines are WARNING, listed in `LOGGING.md`, and carry a reason and an exit code o
 
 The work runs in the event loop's default thread pool, one thread per call. A host that records many clips at
 once should limit how many it starts: each is an `ffmpeg` process. Cancelling a call stops the wait at once
-and kills its process within a fraction of a second.
+and kills its process within a fraction of a second. The tool is killed at the deadline, on cancellation and
+when the program ends normally, but a program ended by a signal it does not handle cannot clean up and leaves
+the tool running, so stop a host gracefully.
