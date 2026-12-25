@@ -1,20 +1,22 @@
-"""No failed provider call reports the API key it was made with: not in a log record, not in an
-exception that reaches the caller, not in a returned value or a metric.
+"""No failed provider call reports the API key it was made with: not in a log record, whoever writes it,
+not in an exception that reaches the caller, not in a returned value or a metric.
 
-An HTTP client's own exception may quote the request it could not make. So the failure here is the
-CLIENT's: the real ``httpx.AsyncClient`` over its real transport and connection pool, with only the
-network under them replaced by an in-process stream. A test double that raises an error of its own
-could only show the text its author thought of.
+An HTTP client may quote the request it could not make, in its exception and in its own trace. So the
+client here is the real ``httpx.AsyncClient`` over its real transport and connection pool, with only the
+network under them replaced by an in-process stream, and the records read are those of EVERY logger with
+the root at DEBUG. A test double that raises an error of its own could only show the text its author
+thought of.
 
-Every case drives one provider with a planted key the client refuses, and looks for the middle of that
-key on every surface a handler or a caller can print. Controls keep the absence honest: the call must
-have failed, by the client's hand, with the class that says so; a good key over the same rig answers;
-and the check itself must see a planted value on each surface.
+Every case drives one provider with a planted key no request can carry, and looks for the middle of it on
+every surface a handler or a caller can print. Controls keep the absence honest: the call must have been
+refused, with the class that says so; a good key over the same rig answers, with the client's own loggers
+writing; and the check itself must see a planted value on each surface.
 """
 
 from __future__ import annotations
 
 import logging
+import ssl
 import sys
 import traceback
 import types
@@ -37,6 +39,8 @@ from cogno_vox import (
     TierConfig,
     TranscriptionError,
     VisionError,
+    VoxError,
+    credential,
 )
 from cogno_vox.vision import (
     AnthropicVisionAnalyzer,
@@ -49,17 +53,24 @@ _REAL_ASYNC_CLIENT = httpx.AsyncClient
 #: Planted, never a real credential. ``MIDDLE`` is what a leak would show, whatever surrounds it.
 MIDDLE = "PLANTEDqZr4w9Jm2TbHn8sYd"
 
-#: A key no header can carry, and the class of the failure it ends in.
+#: A key no header can carry, and the class of the client's failure when it is given one.
 UNUSABLE = {
     "line break inside": (f"key-{MIDDLE}\n{MIDDLE}-tail", "LocalProtocolError"),
     "line break at the end": (f"key-{MIDDLE}-tail\n", "LocalProtocolError"),
     "carriage return": (f"key-{MIDDLE}\r\n-tail", "LocalProtocolError"),
-    "control character": (f"key-{MIDDLE}\x00-tail", "LocalProtocolError"),
+    "null": (f"key-{MIDDLE}\x00-tail", "LocalProtocolError"),
     "typographic quote": (f"\u201ckey-{MIDDLE}\u201d", "UnicodeEncodeError"),
+    "space at the end": (f"key-{MIDDLE} ", "LocalProtocolError"),
+    "no-break space": (f"key-{MIDDLE}\u00a0tail", "UnicodeEncodeError"),
+    "lone surrogate": (f"key-{MIDDLE}\ud800tail", "UnicodeEncodeError"),
 }
 
-#: The loggers whose lines this package can answer for: its own, and the failover kernel it feeds.
-LOGGERS = ("cogno_vox", "cogno_homeo")
+#: The root is every logger; the others are named so that no level set on one of them hides it.
+LOGGERS = (None, "cogno_vox", "cogno_homeo", "httpx", "httpcore")
+#: The loggers whose lines this package can answer for when a tier is somebody else's.
+OURS = ("cogno_vox", "cogno_homeo")
+
+_TLS = ssl.create_default_context()         # one for all: reading the certificates is the slow part
 
 
 @pytest.fixture
@@ -72,7 +83,7 @@ def wire(monkeypatch):
         body = state["body"]
         answer = (b"HTTP/1.1 " + state["status"] + b"\r\ncontent-type: application/json\r\n"
                   b"content-length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
-        transport = httpx.AsyncHTTPTransport()
+        transport = httpx.AsyncHTTPTransport(verify=_TLS)
         transport._pool._network_backend = httpcore.AsyncMockBackend([answer])
         kwargs["transport"] = transport
         return _REAL_ASYNC_CLIENT(*args, **kwargs)
@@ -101,10 +112,20 @@ def _record_surfaces(record: logging.LogRecord) -> str:
 
 
 def _raised_surfaces(exc: BaseException) -> str:
-    """Everything a caller can print of an exception: its text, its arguments, its traceback with the
-    chain Python prints under it."""
-    trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    return "\n".join((str(exc), repr(exc), repr(exc.args), trace))
+    """Everything a caller can reach from an exception: its text, its arguments, its traceback, and the
+    same of each one it keeps, printed under it (``__cause__``) or only kept (``__context__``)."""
+    found: list[str] = []
+    seen: list[BaseException] = []
+    queue: "list[BaseException | None]" = [exc]
+    while queue:
+        each = queue.pop()
+        if each is None or each in seen:
+            continue
+        seen.append(each)
+        queue += [each.__cause__, each.__context__]
+        found += [str(each), repr(each), repr(each.args),
+                  "".join(traceback.format_exception(type(each), each, each.__traceback__))]
+    return "\n".join(found)
 
 
 def _assert_clean(*texts: str) -> None:
@@ -148,13 +169,49 @@ BACKENDS = {
 
 @pytest.mark.parametrize("shape", list(UNUSABLE))
 @pytest.mark.parametrize("provider", list(BACKENDS))
-async def test_a_failed_tier_reports_the_class_and_never_the_key(wire, lines, provider, shape):
-    key, cls = UNUSABLE[shape]
+async def test_a_tier_whose_key_no_request_can_carry_is_refused_by_name(wire, lines, provider, shape):
     call, nothing = BACKENDS[provider]
-    assert await call(key) == nothing
+    assert await call(UNUSABLE[shape][0]) == nothing
     (line,) = _failures(lines)
-    assert line.endswith(f"error={cls} status=none")
+    assert line.endswith("error=CredentialError status=none")
+    assert [r for r in lines.records if r.name.startswith("httpcore.http11")] == []    # nothing was sent
     _assert_clean(*map(_record_surfaces, lines.records))
+
+
+@pytest.mark.parametrize("provider", ["tts grok", "tts elevenlabs", "tts gemini"])
+async def test_a_key_that_is_empty_is_refused_before_there_is_a_request(wire, lines, provider):
+    """These providers have no call without one. A server that needs none is asked without a header."""
+    call, nothing = BACKENDS[provider]
+    assert await call("") == nothing
+    (line,) = _failures(lines)
+    assert line.endswith("error=CredentialError status=none")
+    assert [r for r in lines.records if r.name.startswith("httpcore.http11")] == []
+
+
+async def test_what_is_accepted_goes_out_as_it_is_written(wire):
+    """The reading is held to the client: whatever character it accepts, the client takes it and writes it
+    unchanged, so no accepted key ends in the refusal the reading exists to come before."""
+    def accepted(key: str) -> bool:
+        try:
+            return credential.header_credential(key) == key
+        except credential.CredentialError:
+            return False
+
+    chars = [chr(n) for n in range(0x180)] + ["\u2028", "\u201c", "\ud800", "\udfff", "\U0001f600"]
+    carried = "".join(c for c in chars if accepted(f"a{c}b"))
+    assert carried == "".join(map(chr, range(0x20, 0x7f)))
+    async with httpx.AsyncClient() as client:
+        sent = await client.get("https://x.invalid", headers={"x-api-key": f"a{carried}b"})
+    assert sent.request.headers["x-api-key"] == f"a{carried}b"
+    assert credential.header_credential("k", scheme="Bearer") == "Bearer k"
+    for key in ("", "  ", " k", "k ", "k\t", None):
+        assert not accepted(key), key                                         # type: ignore[arg-type]
+
+
+def test_the_refusal_says_the_code_whatever_it_is_built_with():
+    refused = credential.CredentialError(MIDDLE)
+    assert refused.args == ("credential_invalid",)
+    assert isinstance(refused, VoxError)
 
 
 GOOD = {
@@ -170,11 +227,12 @@ GOOD = {
 
 @pytest.mark.parametrize("provider", list(GOOD))
 async def test_the_same_rig_answers_a_key_a_header_can_carry(wire, lines, provider):
-    """Control: what failed above is the key, not the rig."""
+    """Control: what failed above is the key, not the rig, and the client's loggers do write there."""
     wire(GOOD[provider])
     call, nothing = BACKENDS[provider]
     assert await call(f"key-{MIDDLE}-tail") not in (nothing, None)
     assert _failures(lines) == []
+    assert {r.name for r in lines.records} >= {"httpx", "httpcore.connection", "httpcore.http11"}
 
 
 @pytest.mark.parametrize("provider", [p for p in BACKENDS if not p.startswith("vision")])
@@ -249,7 +307,7 @@ TIERS = {"stt": STT, "tts": TTS, "vision": VISION}
 @pytest.mark.parametrize("shape", list(UNUSABLE))
 @pytest.mark.parametrize("kind", list(CHAINS))
 async def test_a_chain_whose_tiers_all_failed_raises_without_the_key(wire, lines, kind, shape):
-    key, cls = UNUSABLE[shape]
+    key, _ = UNUSABLE[shape]
     run, error = CHAINS[kind]
     metrics = _Metrics()
     with pytest.raises(error) as failed:
@@ -262,7 +320,8 @@ async def test_a_chain_whose_tiers_all_failed_raises_without_the_key(wire, lines
 @pytest.mark.parametrize("shape", list(UNUSABLE))
 @pytest.mark.parametrize("kind", list(CHAINS))
 async def test_a_tier_that_raises_is_named_by_its_class(wire, lines, kind, shape):
-    """The library's own error, on the raise, in the metric and in the kernel's trace."""
+    """The library's own error, on the raise, in the metric and in the kernel's trace, and nothing kept
+    behind it. The tier called the client itself, so what the CLIENT traced is the tier's to answer for."""
     key, cls = UNUSABLE[shape]
     run, error = CHAINS[kind]
     metrics = _Metrics()
@@ -272,8 +331,9 @@ async def test_a_tier_that_raises_is_named_by_its_class(wire, lines, kind, shape
     (line,) = _failures(lines)
     assert line.endswith(f"error={cls} status=none")
     assert [a.error for a in metrics.attempts] == ([] if kind == "vision" else [f"custom:m: {cls}"])
+    assert (failed.value.__cause__, failed.value.__context__) == (None, None)
     _assert_clean(_raised_surfaces(failed.value), *(repr(a) for a in metrics.attempts),
-                  *map(_record_surfaces, lines.records))
+                  *(_record_surfaces(r) for r in lines.records if r.name.startswith(OURS)))
 
 
 async def test_a_tier_that_raises_still_fails_over(wire, stub_transcriber, stub_synthesizer):
@@ -379,5 +439,21 @@ def test_the_check_sees_a_planted_key(caplog):
         except RuntimeError as outer:
             return outer
 
+    def replaced() -> BaseException:
+        try:
+            raise ValueError(MIDDLE)
+        except ValueError:
+            pass
+        return RuntimeError("call failed")
+
     assert MIDDLE in _raised_surfaces(chained(cut=False))
-    assert MIDDLE not in _raised_surfaces(chained(cut=True))
+    assert MIDDLE in _raised_surfaces(chained(cut=True))        # ``from None`` hides it; it is still kept
+    assert MIDDLE not in _raised_surfaces(replaced())
+
+
+async def test_the_check_sees_the_clients_own_trace(wire, lines):
+    """Control: the client's loggers are read too. Given a header it refuses, its trace has the value."""
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(httpx.LocalProtocolError):
+            await client.get("https://x.invalid", headers={"x-api-key": f"key-{MIDDLE}\n"})
+    assert [r.name for r in lines.records if MIDDLE in _record_surfaces(r)] == ["httpcore.http11"]

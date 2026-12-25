@@ -15,6 +15,7 @@ from typing import Sequence, Optional
 
 import httpx
 
+from cogno_vox.credential import header_credential
 from cogno_vox.failure import failure_status, failure_text
 from cogno_vox.ports import VisionAnalyzerBackend, VisionError
 from cogno_vox.types import TierConfig, VisionAnalysisResult
@@ -211,8 +212,6 @@ class OpenAICompatVisionAnalyzer:
             })
 
         headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
 
         payload = {
             "model": self._model,
@@ -235,6 +234,8 @@ class OpenAICompatVisionAnalyzer:
             close_client = True
 
         try:
+            if self._api_key:
+                headers["Authorization"] = header_credential(self._api_key, scheme="Bearer")
             resp = await client.post(url, json=payload, headers=headers)
             elapsed_ms = (time.perf_counter() - start_t) * 1000.0
 
@@ -321,8 +322,6 @@ class AnthropicVisionAnalyzer:
             "Content-Type": "application/json",
             "anthropic-version": "2023-06-01",
         }
-        if self._api_key:
-            headers["x-api-key"] = self._api_key
 
         payload = {
             "model": self._model,
@@ -340,6 +339,8 @@ class AnthropicVisionAnalyzer:
             close_client = True
 
         try:
+            if self._api_key:
+                headers["x-api-key"] = header_credential(self._api_key)
             resp = await client.post(url, json=payload, headers=headers)
             elapsed_ms = (time.perf_counter() - start_t) * 1000.0
 

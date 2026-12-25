@@ -7,6 +7,9 @@ never a log value and never part of a message this package raises. What a failur
 exception's CLASS and, when the provider answered, the HTTP STATUS: ``error=<class> status=<code|none>``
 in a log line, :func:`failure_text` in a message.
 
+An exception also KEEPS the one that was being handled when it was raised (``__context__``), printed or
+not. So the error that stands in for it is raised after the ``except`` block has ended, never inside it.
+
 The key is not masked out of a text here. Masking has to know every form the key can take (as written,
 percent-encoded, escaped by a ``repr``, cut at a line break), and a form nobody thought of passes.
 """

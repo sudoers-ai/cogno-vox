@@ -32,6 +32,7 @@ from cogno_homeo import (
     resilient_call,
 )
 
+from cogno_vox.credential import header_credential
 from cogno_vox.failure import failure_status, failure_text
 from cogno_vox.ports import TranscriberBackend, TranscriptionError
 from cogno_vox.types import SUPPORTED_INPUT_FORMATS, TranscriptionResult
@@ -104,9 +105,9 @@ class OpenAICompatTranscriber:
             return ""
         url = f"{self._base_url}/v1/audio/transcriptions"
         headers = {}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
         try:
+            if self._api_key:
+                headers["Authorization"] = header_credential(self._api_key, scheme="Bearer")
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.post(
                     url,
@@ -161,11 +162,10 @@ class GeminiTranscriber:
             f"models/{self._model}:generateContent"
         )
         try:
+            headers = {"Content-Type": "application/json",
+                       "x-goog-api-key": header_credential(self._api_key)}
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.post(
-                    url, json=body,
-                    headers={"Content-Type": "application/json", "x-goog-api-key": self._api_key},
-                )
+                resp = await client.post(url, json=body, headers=headers)
                 resp.raise_for_status()
                 cands = resp.json().get("candidates", [])
                 if cands:
@@ -305,6 +305,8 @@ class FallbackTranscriber:
 
         async def attempt(backend: TranscriberBackend) -> TranscriptionResult:
             t0 = time.perf_counter()
+            broke: Optional[TranscriptionError] = None
+            text = ""
             try:
                 text = await backend.transcribe(audio, filename)
             except Exception as exc:
@@ -312,7 +314,9 @@ class FallbackTranscriber:
                 # what goes up the chain (and to its metrics) is ours, not the text of its exception.
                 log.warning("stage=STT event=tier_failed tier=%s error=%s status=%s",
                             backend.name, type(exc).__name__, failure_status(exc))
-                raise TranscriptionError(f"{backend.name}: {failure_text(exc)}") from None
+                broke = TranscriptionError(f"{backend.name}: {failure_text(exc)}")
+            if broke is not None:
+                raise broke
             elapsed_ms = (time.perf_counter() - t0) * 1000
             if text:
                 log.info("stage=STT tier=%s ms=%.0f chars=%d",
@@ -328,4 +332,5 @@ class FallbackTranscriber:
                 breaker=self._breaker, policy=self._policy, metrics=self._metrics,
             )
         except NoCandidateAvailable:
-            raise TranscriptionError("All transcriber tiers failed.")
+            pass
+        raise TranscriptionError("All transcriber tiers failed.")

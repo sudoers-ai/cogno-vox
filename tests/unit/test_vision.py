@@ -477,6 +477,7 @@ async def test_byok_api_key_never_leaks_in_logs_or_exceptions(caplog):
             OpenAICompatVisionAnalyzer(
                 TierConfig(provider="openai", model="gpt-4o", api_key=secret_key), client=client),
         ]
+        caplog.set_level(logging.DEBUG)                 # every logger, the client's own included
         with caplog.at_level(logging.DEBUG, logger="cogno_vox"):
             for analyzer in analyzers:
                 assert await analyzer.analyze(b"FAKE_BYTES", "test.png") is None
@@ -484,7 +485,7 @@ async def test_byok_api_key_never_leaks_in_logs_or_exceptions(caplog):
                 await FallbackVisionAnalyzer(analyzers).analyze(b"FAKE_BYTES", "test.png")
 
     lines = [r.getMessage() for r in caplog.records]
-    assert sum("error=LocalProtocolError" in line for line in lines) == 4
+    assert sum("error=CredentialError" in line for line in lines) == 4
     assert middle not in "\n".join([*lines, *(repr(r.args) for r in caplog.records), str(failed.value)])
 
 

@@ -39,6 +39,7 @@ from cogno_vox.delivery import (
     sanitize_delivery,
     shapes_delivery,
 )
+from cogno_vox.credential import header_credential
 from cogno_vox.failure import failure_status, failure_text
 from cogno_vox.ports import DeliveryAwareBackend, SynthesisError, SynthesizerBackend
 from cogno_vox.text_prep import apply_emotion, clean_text_for_tts, strip_emotion_tags
@@ -109,8 +110,6 @@ class OpenAICompatSynthesizer:
             return b""
         url = f"{self._base_url}/audio/speech"
         headers = {}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
         payload: dict[str, object] = {
             "model": self._model,
             "input": text,
@@ -122,6 +121,8 @@ class OpenAICompatSynthesizer:
         if speed:
             payload["speed"] = speed
         try:
+            if self._api_key:
+                headers["Authorization"] = header_credential(self._api_key, scheme="Bearer")
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 resp.raise_for_status()
@@ -188,11 +189,9 @@ class GrokSynthesizer:
             },
         }
         try:
+            headers = {"Authorization": header_credential(self._api_key, scheme="Bearer")}
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.post(
-                    url, headers={"Authorization": f"Bearer {self._api_key}"},
-                    json=payload,
-                )
+                resp = await client.post(url, headers=headers, json=payload)
                 resp.raise_for_status()
                 return resp.content
         except Exception as exc:
@@ -256,13 +255,13 @@ class ElevenLabsSynthesizer:
         if not text:
             return b""
         url = f"{self._base_url}/text-to-speech/{self._voice}"
-        headers = {"xi-api-key": self._api_key, "Content-Type": "application/json"}
         payload = {
             "text": text,
             "model_id": self._model,
             "voice_settings": settings or {"stability": 0.5, "similarity_boost": 0.75},
         }
         try:
+            headers = {"xi-api-key": header_credential(self._api_key), "Content-Type": "application/json"}
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.post(
                     url, headers=headers, json=payload,
@@ -322,13 +321,12 @@ class GeminiSynthesizer:
             },
         }
         try:
+            # The key goes in the x-goog-api-key HEADER, not in params: httpx merges params into
+            # the URL, and a URL is what HTTP clients, proxies and access logs write down.
+            headers = {"Content-Type": "application/json",
+                       "x-goog-api-key": header_credential(self._api_key)}
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                # The key goes in the x-goog-api-key HEADER, not in params: httpx merges params into
-                # the URL, and a URL is what HTTP clients, proxies and access logs write down.
-                resp = await client.post(
-                    url, json=payload,
-                    headers={"Content-Type": "application/json", "x-goog-api-key": self._api_key},
-                )
+                resp = await client.post(url, json=payload, headers=headers)
                 resp.raise_for_status()
                 cands = resp.json().get("candidates", [])
                 if not cands:
@@ -399,6 +397,8 @@ class FallbackSynthesizer:
             # than once for the chain, so a shaping tier failing over to a plain one degrades
             # the delivery instead of the call. TWO questions, both required — can this ADAPTER
             # carry a profile, and does this ENGINE declare a dialect for it.
+            broke: Optional[SynthesisError] = None
+            audio = b""
             try:
                 if delivery is not None and shapes_delivery(backend, delivery):
                     # `shapes_delivery` already asserted the protocol; the cast is for the checker.
@@ -411,7 +411,9 @@ class FallbackSynthesizer:
                 # what goes up the chain (and to its metrics) is ours, not the text of its exception.
                 log.warning("stage=TTS event=tier_failed tier=%s error=%s status=%s",
                             backend.name, type(exc).__name__, failure_status(exc))
-                raise SynthesisError(f"{backend.name}: {failure_text(exc)}") from None
+                broke = SynthesisError(f"{backend.name}: {failure_text(exc)}")
+            if broke is not None:
+                raise broke
             elapsed_ms = (time.perf_counter() - t0) * 1000
             if audio:
                 log.info("stage=TTS tier=%s ms=%.0f bytes=%d",
@@ -429,4 +431,5 @@ class FallbackSynthesizer:
                 breaker=self._breaker, policy=self._policy, metrics=self._metrics,
             )
         except NoCandidateAvailable:
-            raise SynthesisError("All synthesizer tiers failed.")
+            pass
+        raise SynthesisError("All synthesizer tiers failed.")

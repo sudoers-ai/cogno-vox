@@ -152,6 +152,9 @@ out = await create_synthesizer(config).synthesize("Olá, tudo bem?")
 # out.audio (bytes), out.fmt, out.tier, out.elapsed_ms
 ```
 
+An API key no request can carry (a line break or a typographic quote pasted with it) is refused before
+there is a request, and the chain goes on to the next tier: `cogno_vox.credential`.
+
 `split_text_for_tts()` slices long replies into ~30s segments (≈65 words) at sentence boundaries — one voice note each.
 
 ## What stays in the host
