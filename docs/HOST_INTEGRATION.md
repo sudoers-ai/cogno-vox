@@ -1,8 +1,9 @@
 # Host integration
 
 How a host (e.g. the Cogno SaaS gateway) wires `cogno-vox` onto the two edges of
-the cognitive pipeline. `cogno-vox` only converts audio ⇆ text; everything else
-(persona, RBAC, model ladder, key rotation, channel delivery) stays in the host.
+the cognitive pipeline. `cogno-vox` converts audio ⇆ text and decides whether
+and how a reply is spoken; everything else (persona, RBAC, model ladder, key
+rotation, channel delivery) stays in the host.
 
 ```
 inbound voice note ──▶ [vox STT] ──▶ cogno-anima ─…─▶ reply text ──▶ [vox TTS] ──▶ outbound voice note
@@ -83,6 +84,9 @@ only when every tier fails.
 | Channel delivery (`sendVoice`/`sendMedia`) + ordering/delay | host |
 | Channel-mandated format choice | host (lib offers `opus`/`mp3`) |
 | Audio ⇆ text conversion + provider fallback | **cogno-vox** |
+| Whether a reply is spoken (`will_speak`) | **cogno-vox**, from two flags the host passes: did the person send audio, does the persona answer in text only. It does not read the turn |
+| With which cue and shape (`emotion_hint`, `delivery_profile`) | **cogno-vox**, from the turn the host hands over |
+| Which writes count as done for the person (`wrote_for_the_contact`) | host |
 | PDF → text layer in a sandboxed worker (`PdfTextExtractor`) | **cogno-vox** |
 | Upload limits a plan allows (`max_bytes`, `max_pages`, `timeout_s`), the job runner | host |
 
@@ -99,9 +103,30 @@ See the README for the gated `pytest tests/integration` invocation.
 
 ## Delivery profile — what the host must decide
 
-`cogno-vox` translates a `DeliveryProfile` into what each engine can be told. **Producing** it is
-the host's job, because the inputs are all host-side: the persona's configured traits (after any
-per-turn modulation), the contact's emotional state, and the turn's own outcome.
+`cogno-vox` translates a `DeliveryProfile` into what each engine can be told. The **inputs** are all
+host-side: the persona's configured traits (after any per-turn modulation), the contact's emotional
+state, and the turn's own outcome.
+
+`emotion_hint` and `delivery_profile` turn those inputs into a cue and a shape, applying the two
+rules below. Hand them the finished turn and one predicate:
+
+```python
+from cogno_anima import wrote_for_the_contact
+from cogno_vox import delivery_profile, emotion_hint, sanitize_delivery
+
+cue = emotion_hint(turn, wrote_for_the_contact=wrote_for_the_contact)
+shape = delivery_profile(turn, wrote_for_the_contact=wrote_for_the_contact)
+result = await synthesizer.synthesize(reply, emotion=cue, delivery=sanitize_delivery(shape)[0])
+```
+
+They read `intent.sentiment` / `intent_class` / `pii_risk`, `id_result.goal_status` /
+`emotional_override`, `superego_result.adjustments` / `blocked`, `ego_result.has_side_effects` and
+`stop_reason`; what is absent is treated as "no signal". `wrote_for_the_contact(turn) -> bool` is
+yours because only the host knows which writes are the person's and which are bookkeeping. If it
+raises, the last attempt's `has_side_effects` is used instead — a voice note is never lost to a
+preference.
+
+A host with a policy of its own builds the profile itself:
 
 ```python
 from cogno_vox import DeliveryProfile, sanitize_delivery
@@ -132,6 +157,10 @@ Two rules worth carrying across the boundary:
   over-reach a review caught: a pressed contact is not calmed by a slow read, they are kept
   waiting. It steers `pace` to `fast` and leaves warmth alone. (Both halves correct an earlier
   version of this guide, which said "→ plain voice" for the whole list.)
+
+And one question to ask in one place: `will_speak(input_was_audio=, text_only=)`. The host needs it
+twice — before the turn, to have the reply written for the ear, and after it, to synthesize — and
+two expressions are how a reply written to be read ends up spoken.
 
 An engine that cannot shape delivery ignores the profile. That is by design and never an error —
 do not treat an unshaped reply as a failure.

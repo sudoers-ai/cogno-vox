@@ -9,7 +9,7 @@ gateway ──▶ [vox STT] ──▶ cogno-anima (NOUMENO…SUPEREGO) ──▶
              audio→text                                        text→audio
 ```
 
-It is the most decoupled of the libraries: the core imports **neither** `cogno-anima` **nor** `cogno-engram` — it only converts audio ⇆ text.
+It is the most decoupled of the libraries: the core imports **neither** `cogno-anima` **nor** `cogno-engram` — it converts audio ⇆ text, and holds the policy of the spoken reply: whether to speak, from two flags the host passes, and with which cue and shape, from the finished turn (read by attribute).
 
 > Status: **alpha** — core (ports + OpenAI-compatible backends + fallback chains) and the unit suite are in place.
 
@@ -90,6 +90,34 @@ Both are checked per tier, so a chain can mix a shaping engine with a plain one 
 
 `sanitize_delivery` is also the guard the **renderers** use, not just the entry point: a plain `dict` reaching `as_instructions` used to raise `AttributeError` from inside the backend's call and outside every `return b""` — which lost a voice note on a single-tier chain and recorded a circuit-breaker fault against a *healthy* engine on a mixed one.
 
+## Which delivery a turn calls for
+
+The tables above say what an engine *can* be told. `cogno_vox.emotion_policy` and
+`cogno_vox.delivery_policy` decide what a given turn *should* sound like — deterministic tables over
+signals the pipeline already produced, never a model's opinion:
+
+| Function | Decides | Answers |
+| --- | --- | --- |
+| `will_speak(input_was_audio=, text_only=)` | whether the reply is spoken at all; ask it BEFORE the turn (to write for the ear) and AFTER it (to synthesize), so the two never disagree | `bool` |
+| `emotion_hint(turn, wrote_for_the_contact=)` | whether a cue is allowed: only a joke in small talk, or something really done for a happy person; never with sensitive data, an upset or pressed person, a de-escalation, or a turn that did not complete | `"chuckle"` or `""` |
+| `delivery_profile(turn, wrote_for_the_contact=)` | the shape: the persona's traits as the reply's writer *modulated* them; the same somber signals **steer** it (slower, lower, never bright) instead of switching it off; urgency speeds the pace up | a `dict` of axes, `{}` for the engine default |
+
+```python
+from cogno_anima import wrote_for_the_contact        # or any `(turn) -> bool` of your own
+from cogno_vox import delivery_profile, emotion_hint, sanitize_delivery, will_speak
+
+if will_speak(input_was_audio=msg_was_voice, text_only=prefers_text):
+    cue = emotion_hint(turn, wrote_for_the_contact=wrote_for_the_contact)
+    shape = delivery_profile(turn, wrote_for_the_contact=wrote_for_the_contact)
+    await synthesizer.synthesize(reply, emotion=cue, delivery=sanitize_delivery(shape)[0])
+```
+
+The turn is read **by attribute** (`cogno-anima`'s `PipelineContext` has the shape, and so can any
+object of yours), so this library still imports nothing from the pipeline; a missing attribute is
+never an error. The predicate is required and has no default on purpose: "did this turn write
+something for the person?" must be asked of the whole turn, and the convenient answer — the last
+attempt's own flag — is wrong exactly when a draft was rejected and the turn was run again.
+
 ## Async by design
 
 Everything is `async` (`httpx.AsyncClient`) to run under concurrent request load alongside `cogno-anima`/`cogno-engram`. Provider SDKs are lazy-imported behind extras (`pip install "cogno-vox[bedrock]"`); the OpenAI-compatible HTTP path needs no extra.
@@ -130,7 +158,10 @@ out = await create_synthesizer(config).synthesize("Olá, tudo bem?")
 
 Provider/model selection, RBAC premium gating, BYOK & key rotation, the channel delivery (`sendVoice`/`sendMedia`) and the channel-mandated format choice. `cogno-vox` offers `opus`/`mp3`; the host decides.
 
-Deciding **what** the delivery should be is host-side too: `cogno-vox` owns only the translation into what a given engine can be told. The persona's traits, the contact's state and the turn's outcome are the host's to read — see `DeliveryProfile` above for the vocabulary it must produce.
+The persona's traits and the facts of the turn are the host's too. What `cogno-vox` owns is the
+translation into what an engine can be told and — see above — the policy that turns those facts into
+a delivery. Both are usable alone: a host with its own policy hands over a `DeliveryProfile` and
+never calls ours.
 
 ## The Cogno ecosystem
 
