@@ -84,7 +84,8 @@ only when every tier fails.
 | Channel delivery (`sendVoice`/`sendMedia`) + ordering/delay | host |
 | Channel-mandated format choice | host (lib offers `opus`/`mp3`) |
 | Audio ⇆ text conversion + provider fallback | **cogno-vox** |
-| Whether a turn is spoken, with which cue and shape (`will_speak`, `emotion_hint`, `delivery_profile`) | **cogno-vox**, from the turn the host hands over |
+| Whether a reply is spoken (`will_speak`) | **cogno-vox**, from two flags the host passes: did the person send audio, does the persona answer in text only. It does not read the turn |
+| With which cue and shape (`emotion_hint`, `delivery_profile`) | **cogno-vox**, from the turn the host hands over |
 | Which writes count as done for the person (`wrote_for_the_contact`) | host |
 | PDF → text layer in a sandboxed worker (`PdfTextExtractor`) | **cogno-vox** |
 | Upload limits a plan allows (`max_bytes`, `max_pages`, `timeout_s`), the job runner | host |

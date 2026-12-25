@@ -5,8 +5,8 @@ STT before the mind, TTS after it:
 
 The core imports neither cogno-anima nor cogno-engram: it converts audio <-> text
 behind capability-scoped protocols with provider-agnostic fallback chains, and
-decides — from a finished turn read by attribute — whether a reply is spoken, with
-which cue and in which shape.
+holds the policy of the spoken reply — whether to speak, from two flags the host
+passes; with which cue and in which shape, from a finished turn read by attribute.
 """
 
 from cogno_vox.adapters import (

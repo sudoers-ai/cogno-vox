@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The voice policy** (`cogno_vox.emotion_policy`, `cogno_vox.delivery_policy`). `will_speak` answers
+  whether a reply is spoken, from two flags the host passes (`input_was_audio`, `text_only`) — it does
+  not read the turn, so it can be asked before it. `emotion_hint` and `delivery_profile` decide with
+  which cue and in which shape, from a finished turn read by attribute; both take a required
+  `wrote_for_the_contact` predicate.
+
 ## 0.1.3
 
 ### Added

@@ -9,7 +9,7 @@ gateway ──▶ [vox STT] ──▶ cogno-anima (NOUMENO…SUPEREGO) ──▶
              audio→text                                        text→audio
 ```
 
-It is the most decoupled of the libraries: the core imports **neither** `cogno-anima` **nor** `cogno-engram` — it converts audio ⇆ text, and decides from a finished turn (read by attribute) whether and how a reply is spoken.
+It is the most decoupled of the libraries: the core imports **neither** `cogno-anima` **nor** `cogno-engram` — it converts audio ⇆ text, and holds the policy of the spoken reply: whether to speak, from two flags the host passes, and with which cue and shape, from the finished turn (read by attribute).
 
 > Status: **alpha** — core (ports + OpenAI-compatible backends + fallback chains) and the unit suite are in place.
 
