@@ -43,3 +43,16 @@ veja `cogno/core/logging.py` no host como referência.
   own exception, and those lines are not this package's. A tier of your own that builds its own headers reads
   its key with `header_credential` first, for the same reason. A host that turns the root to DEBUG keeps
   `logging.getLogger("httpcore")` above it.
+
+## Eventos do `cogno_vox.mixing`
+
+| Evento | Nível | Quando |
+|---|---|---|
+| `mix_degraded` | WARNING | `mix_music` devolveu a voz sem a música |
+| `voice_filter_degraded` | WARNING | `apply_voice_filter` devolveu a voz sem o filtro |
+| `clip_join_failed` | WARNING | `join_clips` não montou o clipe e levanta `JoinError` |
+
+Cada linha leva `reason` (uma de `MIX_REASONS`) e `detail`: `exit:<código>`, a classe da exceção, `cancelled`
+quando quem chamou desistiu, `clip:<n>` para o trecho da junção que não se consegue ler (o primeiro é 0), ou
+`-`. Nunca um caminho, um byte do áudio ou o que a ferramenta escreveu. Sem música ou sem filtro pedido, não
+há linha.

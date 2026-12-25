@@ -28,6 +28,27 @@
   not read the turn, so it can be asked before it. `emotion_hint` and `delivery_profile` decide with
   which cue and in which shape, from a finished turn read by attribute; both take a required
   `wrote_for_the_contact` predicate.
+- **`cogno_vox.mixing`** — a voice clip over music, clips joined in order, a filter over a voice, through
+  `ffmpeg`. Imported by its path; an existing host changes nothing. Every number is the caller's.
+  - `mix_music` lays one continuous track under a voice: it opens, ducks under the words and closes.
+    `MixLevels` holds the three volumes and the four stretches (`fade_in_s`, `duck_s`, `rise_s`,
+    `fade_out_s`), all required and none derived from another; `duck_filter` is the same mix as text, for a
+    test that runs nothing. Anything that goes wrong gives the voice back with a `reason`, and that includes
+    a voice (`unreadable`) or a music (`bad_music`) with no audio in it, or no length in its header.
+    `Mixed.seconds` is the length measured in the clip, or `None`; never the one that was asked for.
+  - `apply_voice_filter` runs an `ffmpeg` audio chain over a voice, with the same rule. A chain names only
+    filters in `VOICE_FILTERS`; `voice_filter_allowed` checks one where it is configured.
+  - `join_clips` joins clips with a pause between two, or raises `JoinError` with a `reason`. Each clip is
+    measured before it is used: one that is only a header is refused as `unreadable`, with its `index`, and
+    so is a FLAC or WebM with no length in its header. A join shorter than `MIN_JOIN_SHARE` of its clips and
+    pauses is refused as `empty`.
+  - `probe_seconds` and `mime_for_format`: a file's length, a container's `Content-Type`.
+  - What the tool wrote is measured before it is believed, by the audio in the file and not by what its
+    header says: a header with nothing to hear in it, which is what silence removal leaves of a quiet voice,
+    is a failure (`empty`) and never a success.
+  - Each call has a required `timeout_s` for all its work, runs in a thread, writes only in a temporary
+    folder and refuses a playlist under an audio name. At the deadline, or when the call is cancelled, the
+    tool is killed with everything it started. Its log lines are in `LOGGING.md`.
 
 ### Changed
 
