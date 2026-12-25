@@ -3,9 +3,10 @@
 STT before the mind, TTS after it:
     gateway -> [vox STT] -> cogno-anima -> [vox TTS] -> gateway
 
-The core imports neither cogno-anima nor cogno-engram — it only converts
-audio <-> text behind two capability-scoped protocols with provider-agnostic
-fallback chains.
+The core imports neither cogno-anima nor cogno-engram: it converts audio <-> text
+behind capability-scoped protocols with provider-agnostic fallback chains, and
+decides — from a finished turn read by attribute — whether a reply is spoken, with
+which cue and in which shape.
 """
 
 from cogno_vox.adapters import (
@@ -22,6 +23,8 @@ from cogno_vox.delivery import (
     sanitize_delivery,
     shapes_delivery,
 )
+from cogno_vox.delivery_policy import delivery_profile, will_speak
+from cogno_vox.emotion_policy import emotion_hint
 from cogno_vox.factory import (
     create_synthesizer,
     create_transcriber,
@@ -96,6 +99,8 @@ __all__ = [
     "DELIVERY_VOICE_SETTINGS", "DELIVERY_SPEED_MIN", "DELIVERY_SPEED_MAX",
     "sanitize_delivery", "shapes_delivery",
     "as_instructions", "as_voice_settings",
+    # the policy: WHETHER to speak, WHEN a cue is allowed, WHICH shape a turn calls for
+    "will_speak", "emotion_hint", "delivery_profile",
     # chains
     "FallbackTranscriber", "FallbackSynthesizer", "FallbackVisionAnalyzer",
     # transcriber backends

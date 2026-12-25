@@ -1,9 +1,10 @@
 """
 cogno_vox.delivery — a delivery profile, and how each engine family renders it.
 
-Pure functions, no I/O. The host decides WHAT the delivery should be (it owns the persona,
-the contact and the turn); this module owns only the translation into what a given engine
-can actually be told, which is different in kind for each family:
+Pure functions, no I/O. WHAT the delivery should be is decided before this module — by
+:mod:`cogno_vox.delivery_policy` or by the host's own policy; this one owns only the
+translation into what a given engine can actually be told, which is different in kind for each
+family:
 
 * **instruction engines** (``gpt-4o-mini-tts`` and the OpenAI-compatible servers that copy
   its API) take a free-text ``instructions`` field — prose describing the delivery;
