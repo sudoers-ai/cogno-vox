@@ -102,6 +102,8 @@ a tier of your own, before you build its headers.
 | Which writes count as done for the person (`wrote_for_the_contact`) | host |
 | PDF → text layer in a sandboxed worker (`PdfTextExtractor`) | **cogno-vox** |
 | Upload limits a plan allows (`max_bytes`, `max_pages`, `timeout_s`), the job runner | host |
+| Voice over music, joined clips, a filter over a voice (`cogno_vox.mixing`) | **cogno-vox** |
+| Which music, how loud, which filter, whether a clip that failed is kept, where a finished one is kept | host |
 
 ## Local servers
 
@@ -224,3 +226,32 @@ it returns must be a refusal (`PermissionError`, `OSError:24`, `OSError`, `Memor
 anything reading `allowed` is a door left open on that platform. The worker needs POSIX
 `resource` limits; without them every extraction fails (`invalid`) rather than running outside
 the sandbox.
+
+## Voice over music — what the host must decide
+
+`cogno_vox.mixing` runs `ffmpeg` and has no opinion about the sound. A host passes:
+
+- **the levels** (`MixLevels`): the music alone, the music under the voice, the voice, and the four stretches:
+  the fade in, the slide down before the voice, the way back up after it, the fade out. All seven are
+  required, and none is worked out from another, so a sound is always somebody's choice;
+- **the music**, as a path to a file the host trusts. The library only makes sure it is a regular file and an
+  audio container; it does not know which folder is yours. Resolve a path a person typed
+  (`os.path.realpath`) and refuse one that ends outside your own music folder, before the call;
+- **the filter chain** of a voice, as configuration. Check it with `voice_filter_allowed` where it is saved, so
+  a mistake is seen there and not on the first clip;
+- **`timeout_s`**, for the whole call. Mixing takes a small fraction of the clip's length on a free machine;
+  leave room for a busy one;
+- **`work_dir`**, when the system's temporary folder is small or in memory. Each call makes its own private
+  folder there and removes it.
+
+**Look at the result before you store it.** `mix_music` and `apply_voice_filter` never raise for the clip, the
+music or the tool: they give the voice back and say why. `no_music` and `no_filter` are answers: nothing was
+asked. Any other `reason` is a failure, and the clip is the voice alone. A host that records a clip once and
+serves it afterwards should refuse to store that one, and show the `reason`, or the failure stays there for
+good. `join_clips` raises `JoinError` instead. All of them raise `ValueError` for a setting that is not a
+sensible number, before anything runs. The log lines are WARNING, listed in `LOGGING.md`, and carry a reason
+and an exit code or an exception's class.
+
+The work runs in the event loop's default thread pool, one thread per call. A host that records many clips at
+once should limit how many it starts: each is an `ffmpeg` process. Cancelling a call stops the wait at once and
+kills its process within a fraction of a second.

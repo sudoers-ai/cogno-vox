@@ -53,6 +53,62 @@ with one of five reasons: `no_text` (a scanned PDF — OCR is not included), `ov
 `encrypted`, `invalid`, `timeout`. `await pdf.selfcheck()` reports, from inside the sandbox,
 what it refuses.
 
+## Voice over music
+
+`cogno_vox.mixing` puts a synthesized voice over a music track, joins clips and runs a filter over a voice. It
+uses `ffmpeg` and `ffprobe` from `PATH`; bytes go in and bytes come out.
+
+```python
+import asyncio
+import io
+import math
+import struct
+import tempfile
+import wave
+
+from cogno_vox.mixing import MixLevels, join_clips, mix_music
+
+
+def tone(seconds, hertz, rate=16000):
+    out = io.BytesIO()
+    with wave.open(out, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(rate)
+        clip.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * hertz * i / rate)))
+                                  for i in range(int(seconds * rate))))
+    return out.getvalue()
+
+
+async def main():
+    voice = await join_clips([tone(1, 400), tone(1, 500)], "wav", gap_s=1, sample_rate=16000, timeout_s=30)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as music:
+        music.write(tone(2, 150))
+        music.flush()
+        levels = MixLevels(full=1, bed=0.5, voice_gain=1, fade_in_s=1, duck_s=1, rise_s=1, fade_out_s=1)
+        return await mix_music(voice, "wav", music.name, intro_s=4, outro_s=4, levels=levels, timeout_s=30)
+
+
+out = asyncio.run(main())
+print(out.mixed, out.seconds, out.reason)      # True 11.0
+```
+
+The numbers above are there to run, not to be copied: `MixLevels` has no default because the library has no
+sound of its own.
+
+| Function | When it cannot do the work |
+| --- | --- |
+| `mix_music(...) -> Mixed` | the voice comes back unchanged, `mixed=False` and a `reason` |
+| `apply_voice_filter(...) -> Filtered` | the voice comes back unchanged, `applied=False` and a `reason` |
+| `join_clips(...) -> bytes` | raises `JoinError(reason)`: some of the clips are not the clip |
+| `probe_seconds(...) -> float \| None` | `None` |
+
+The reasons are `MIX_REASONS`: `no_tool`, `timeout`, `over_limit`, `bad_music`, `empty` and so on. A clip with
+nothing to hear in it is a failure even when the tool says it went well. `timeout_s` is required and covers
+the whole call; the tool, and whatever it started, is killed when it ends or when the call is cancelled.
+`max_bytes` and `max_seconds` have defaults of 64 MiB and one hour. The clip goes back in the format it came
+in, one of `MIX_FORMATS`.
+
 ## Two ways to shape a voice
 
 Both are engine-agnostic in, engine-specific out, and both are **preferences** — an engine that cannot honour one speaks the same words and the call succeeds.
