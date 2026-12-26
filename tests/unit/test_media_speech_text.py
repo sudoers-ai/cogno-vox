@@ -64,6 +64,10 @@ def test_what_stood_around_a_code_is_not_joined():
     assert split("a/ORDER-7K2/b", code_prefixes=("ORDER",)) == ("a/ /b\n\n" + SENT, "ORDER-7K2")
 
 
+def test_the_words_on_both_sides_of_a_link_stay_two_words():
+    assert split("Pague em https://loja.example/a hoje")[0] == f"Pague em hoje\n\n{SENT}"
+
+
 def test_a_sentence_with_no_link_keeps_its_blanks():
     assert spoken("Um , dois !") == "Um , dois !"
 
@@ -124,6 +128,26 @@ def test_a_figure_is_said_the_way_people_say_it(figure, said):
     assert spoken(f"Fica {figure}, certo?") == f"Fica {said}, certo?"
 
 
+@pytest.mark.parametrize("number, words", [
+    *enumerate("zero um dois três quatro cinco seis sete oito nove dez onze doze treze catorze quinze dezesseis "
+               "dezessete dezoito dezenove vinte".split()),
+    (30, "trinta"), (40, "quarenta"), (50, "cinquenta"), (60, "sessenta"), (70, "setenta"), (80, "oitenta"),
+    (90, "noventa"), (100, "cem"), (101, "cento e um"), (200, "duzentos"), (300, "trezentos"),
+    (400, "quatrocentos"), (500, "quinhentos"), (600, "seiscentos"), (700, "setecentos"), (800, "oitocentos"),
+    (900, "novecentos"), (999, "novecentos e noventa e nove"), (1000, "mil"), (1001, "mil e um"),
+    (1099, "mil e noventa e nove"), (1100, "mil e cem"), (1101, "mil cento e um"), (2500, "dois mil e quinhentos"),
+    (6018, "seis mil e dezoito")])
+def test_every_word_a_number_is_made_of(number, words):
+    unit = "real" if number == 1 else "reais"
+    assert spoken(f"São R$ {number}.") == f"São {words} {unit}."
+
+
+@pytest.mark.parametrize("month, name", list(enumerate(
+    "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split(), start=1)))
+def test_every_month_by_its_name(month, name):
+    assert spoken(f"Até 7/{month}.") == f"Até dia 7 de {name}."
+
+
 @pytest.mark.parametrize("figure, said", [
     ("1h", "uma hora"), ("01h00", "uma hora"), ("1h02", "uma hora e dois minutos"), ("2h", "duas horas"),
     ("2h01", "duas horas e um minuto"), ("21h", "vinte e uma horas"), ("22h", "vinte e duas horas"),
@@ -158,6 +182,7 @@ def test_part_of_an_amount_is_said_only_by_a_host_that_asks_for_it():
     for almost in (None, 0, 1, "true"):
         assert spoken("R$ 1700,00", partial_amounts=almost) == "mil e setecentos reais"
     assert spoken("R$ 1.300,00", partial_amounts=True) == "mil e trezentos reais"
+    assert spoken("R$ 2 mil", partial_amounts=True) == "dois reais mil"
 
 
 @pytest.mark.parametrize("partial", [False, True])
