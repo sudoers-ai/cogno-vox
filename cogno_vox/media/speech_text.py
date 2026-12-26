@@ -103,6 +103,8 @@ def _cardinal(n: int) -> str:
 #: Everything that stands where an amount does, and the amount it may be.
 _FIGURE = re.compile(r"R\$\s*(\d(?:[\d.,]*\d)?)")
 _AMOUNT = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?")
+#: What makes the figure before it a number of thousands or of millions, and not of reais.
+_SCALE = re.compile(r"\s*(?:mil|milh(?:ão|ões)|bilh(?:ão|ões)|k|mi|bi)\b", re.IGNORECASE)
 #: The first digits of a figure, whatever comes after them.
 _LEADING_AMOUNT = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*)(?:,(\d{2}))?")
 _TIME = re.compile(r"\b(\d{1,2})h(\d{2})?\b")
@@ -125,7 +127,9 @@ def _said(amount: "re.Match[str]", as_written: str) -> str:
 
 def _say_figure(match: "re.Match[str]") -> str:
     amount = _AMOUNT.fullmatch(match.group(1))
-    return _said(amount, match.group(0)) if amount else match.group(0)
+    if not amount or _SCALE.match(match.string, match.end()):
+        return match.group(0)
+    return _said(amount, match.group(0))
 
 
 def _say_time(match: "re.Match[str]") -> str:
@@ -228,8 +232,10 @@ def speech_split(text: str, *, language: str, closing: str, max_spoken_items: in
         lift_paragraph: takes one paragraph the host itself added out of the reply: ``(paragraph, rest)``, or
             ``("", reply)`` when there is none. It is written after everything else.
         partial_amounts: UNSAFE, for a host that has to repeat speech it already approved. An amount is said
-            only when the whole figure is one; ``True`` says the first digits that could be one and leaves the
-            others behind them, so that ``R$ 1500`` is heard as a hundred and fifty.
+            only when the whole figure is one, and one that a word multiplies (``R$ 2 mil``, ``R$ 3 milhões``,
+            ``R$ 10k``) is left as it is written; ``True`` says the first digits that could be one and leaves
+            what comes after them, so that ``R$ 1500`` is heard as a hundred and fifty, and ``R$ 2 mil`` as two
+            reais.
     """
     if isinstance(max_spoken_items, bool) or not isinstance(max_spoken_items, int) or max_spoken_items < 0:
         raise ValueError("max_spoken_items must be a whole number, zero or more")

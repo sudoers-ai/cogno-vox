@@ -130,6 +130,20 @@ def test_what_is_not_a_whole_figure_is_left_as_it_is_written(figure):
     assert spoken(f"Fica {figure}.") == f"Fica {figure}."
 
 
+@pytest.mark.parametrize("amount", [
+    "R$ 2 mil", "R$2mil", "R$ 50 MIL", "R$ 1,50 mil", "R$ 1.200 mil", "R$ 1 milhão", "R$ 2,50 milhões",
+    "R$ 1 bilhão", "R$ 30 bilhões", "R$ 10k", "R$ 12 K", "R$ 3 mi", "R$ 3 bi"])
+def test_an_amount_in_thousands_or_millions_is_not_said_as_that_many_reais(amount):
+    assert spoken(f"Custa {amount}, certo?") == f"Custa {amount}, certo?"
+
+
+@pytest.mark.parametrize("text, said", [
+    ("R$ 2 milhas", "dois reais milhas"), ("R$ 5 kg", "cinco reais kg"), ("R$ 7 bis", "sete reais bis"),
+    ("R$ 2. Mil beijos", "dois reais. Mil beijos"), ("R$ 1.200, mil vezes", "mil e duzentos reais, mil vezes")])
+def test_a_word_that_only_starts_like_a_thousand_leaves_the_amount_whole(text, said):
+    assert spoken(text) == said
+
+
 def test_part_of_an_amount_is_said_only_by_a_host_that_asks_for_it():
     assert spoken("R$ 1700,00", partial_amounts=True) == "cento e setenta reais0,00"
     for almost in (None, 0, 1, "true"):
@@ -194,7 +208,7 @@ def _seconds(text: str) -> float:
 
 @pytest.mark.parametrize("piece, end", [
     ("[", ""), ("](", ""), ("[a](", ""), ("](", ")"), ("\n", "a"), (" ", "a"), ("#\n", ""), ("\n#", ""),
-    ("a [", "](b)"), ("www.", ""), ("R$ 1.", ""), ("dia ", "1"), ("ORDER-", ""), ("1", ""), ("- a\n", "")], ids=repr)
+    ("a [", "](b)"), ("www.", ""), ("R$ 1.", ""), ("R$ 1", " mil"), ("R$ 1 ", "mi"), ("dia ", "1"), ("ORDER-", ""), ("1", ""), ("- a\n", "")], ids=repr)
 def test_the_cost_does_not_grow_with_the_square_of_the_reply(piece, end):
     """Sixteen times the reply: a cost that grew with its square would be two hundred and fifty-six."""
     small = _seconds("a " + piece * 2_000 + end)
