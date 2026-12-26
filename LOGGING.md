@@ -56,3 +56,20 @@ Cada linha leva `reason` (uma de `MIX_REASONS`) e `detail`: `exit:<código>`, a 
 quando quem chamou desistiu, `clip:<n>` para o trecho da junção que não se consegue ler (o primeiro é 0), ou
 `-`. Nunca um caminho, um byte do áudio ou o que a ferramenta escreveu. Sem música ou sem filtro pedido, não
 há linha.
+
+## Eventos do `cogno_vox.media`
+
+| Evento | Nível | Quando |
+|---|---|---|
+| `voice_note_refused` | INFO | não há motor para o áudio recebido; `reason` é `not_in_plan` ou `not_configured` |
+| `voice_gender_not_honoured` | WARNING | o motor (`engine`) não tem voz para o gênero da persona |
+| `voice_gender_unread` | WARNING | quem hospeda não soube dizer o gênero; fala a voz do idioma |
+| `delivery_ignored` | WARNING | a entonação pedida não se lê; uma vez por tipo (`names`, `others`) |
+| `speech_failed` | WARNING | nenhum motor falou a resposta, que segue como texto (`error`, `status`) |
+| `media_usage_lost` | WARNING | `on_usage` falhou: a chamada foi feita e não está no livro (`kind`, `error`) |
+| `vision_choice_read_as_local` | INFO | a escolha foi lida como modelo local; `shape` é `ollama_prefix` ou `bare_name`, `count` é do processo |
+| `vision_armed` | INFO | o modelo de visão respondeu no arranque |
+| `vision_disarmed` | WARNING | não respondeu: imagens não se leem até subir o modelo e reiniciar |
+| `vision_refused` | INFO | o modelo se recusou a descrever a imagem (`provider`) |
+
+Nenhuma linha leva a empresa, a pessoa, o texto, o endereço, o nome do modelo ou o valor de uma escolha.
