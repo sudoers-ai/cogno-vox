@@ -100,6 +100,12 @@ def _cardinal(n: int) -> str:
     return f"{head}{' e ' if rest < 100 or rest % 100 == 0 else ' '}{_cardinal(rest)}"
 
 
+def _feminine(n: int) -> str:
+    """``n``, below a hundred, before a feminine noun: only its last word, «um» or «dois», changes."""
+    tens, blank, last = _cardinal(n).rpartition(" ")
+    return tens + blank + {"um": "uma", "dois": "duas"}.get(last, last)
+
+
 #: Everything that stands where an amount does, and the amount it may be.
 _FIGURE = re.compile(r"R\$\s*(\d(?:[\d.,]*\d)?)")
 _AMOUNT = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?")
@@ -134,7 +140,7 @@ def _say_figure(match: "re.Match[str]") -> str:
 
 def _say_time(match: "re.Match[str]") -> str:
     hours, minutes = int(match.group(1)), int(match.group(2) or 0)
-    said = f"{_cardinal(hours)} {'hora' if hours == 1 else 'horas'}"
+    said = f"{_feminine(hours)} {'hora' if hours == 1 else 'horas'}"
     if minutes:
         said += f" e {_cardinal(minutes)} {'minuto' if minutes == 1 else 'minutos'}"
     return said

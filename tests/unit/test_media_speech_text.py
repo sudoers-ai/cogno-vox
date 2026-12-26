@@ -116,12 +116,21 @@ def test_nothing_to_say(text):
     ("R$ 1700", "mil e setecentos reais"), ("R$ 34.000,50", "34000 reais e cinquenta centavos"),
     ("R$ 0,30", "zero reais e trinta centavos"), ("R$ 10.000", "10000 reais"), ("R$ 9.999", "nove mil "
                                                                           "novecentos e noventa e nove reais"),
-    ("8h", "oito horas"), ("1h", "uma hora".replace("uma", "um")), ("13h01", "treze horas e um minuto"),
+    ("8h", "oito horas"), ("1h", "uma hora"), ("13h01", "treze horas e um minuto"),
     ("7h45", "sete horas e quarenta e cinco minutos"), ("9h00", "nove horas"),
     ("3/4", "dia 3 de abril"), ("1/1", "dia 1 de janeiro"), ("dia 08/12", "dia 8 de dezembro"), ("Dia 31/01/2031", "dia 31 de janeiro"),
 ])
 def test_a_figure_is_said_the_way_people_say_it(figure, said):
     assert spoken(f"Fica {figure}, certo?") == f"Fica {said}, certo?"
+
+
+@pytest.mark.parametrize("figure, said", [
+    ("1h", "uma hora"), ("01h00", "uma hora"), ("1h02", "uma hora e dois minutos"), ("2h", "duas horas"),
+    ("2h01", "duas horas e um minuto"), ("21h", "vinte e uma horas"), ("22h", "vinte e duas horas"),
+    ("22h30", "vinte e duas horas e trinta minutos"), ("72h", "setenta e duas horas"),
+    ("0h", "zero horas"), ("11h", "onze horas"), ("12h22", "doze horas e vinte e dois minutos")])
+def test_an_hour_is_feminine_in_portuguese_and_a_minute_is_not(figure, said):
+    assert spoken(f"São {figure}.") == f"São {said}."
 
 
 @pytest.mark.parametrize("figure", ["32/01", "0/5", "10/13", "10/0", "R$ x", "12hs", "R$ 1.2000", "R$ 2,5 mil",
