@@ -12,7 +12,7 @@ address, a link, and figures written the way the eye reads them (``R$ 60,00``, `
 
 A link or a code in the MIDDLE of a sentence is lifted by itself and the sentence stays in the voice. A short
 list (``max_spoken_items``) is spoken where it stands: it is often the only place a fact is, and it is easy to
-hear. No line is ever dropped.
+hear. A longer one goes in writing whole, and none of its items is spoken. No line is ever dropped.
 
 It is a pure function: the reply that was written is not changed, and a host that fails to synthesize ``spoken``
 sends that one. The figures are Portuguese and the address cues Brazilian (language data); in any other language
@@ -231,8 +231,10 @@ def speech_split(text: str, *, language: str, closing: str, max_spoken_items: in
         language: the reply's. Only a Portuguese one has its figures said in words.
         closing: the host's sentence for "the rest went in writing". It ends ``spoken`` when, and only when,
             ``written`` is not empty.
-        max_spoken_items: the longest list that is spoken where it stands, without its marks. A longer one is
-            written; so are, at any length, an item with a link and one with an address.
+        max_spoken_items: how many list items a reply may have and still have them spoken where they stand,
+            without their marks. They are counted over the whole reply. With one more, all of them are written
+            and none is spoken: a list is never cut. An item with a link or an address is always written, and
+            is not counted.
         code_prefixes: the codes of the host that no ear can follow, by what they start with: ``("ORDER",)``
             for ``ORDER-7K2F``. They are written wherever they stand.
         lift_paragraph: takes one paragraph the host itself added out of the reply: ``(paragraph, rest)``, or

@@ -41,6 +41,22 @@ def test_a_short_list_is_spoken_where_it_stands_without_its_marks():
     assert split("- pera", max_spoken_items=0) == (SENT, "- pera")
 
 
+def test_a_list_over_the_limit_is_written_whole_and_none_of_its_items_is_spoken():
+    items = ["- pera", "- uva", "- figo", "- caju", "- amora"]
+    for many in range(6):
+        said, written = split("\n".join(["Temos:", *items[:many], "Qual?"]), max_spoken_items=3)
+        if many <= 3:
+            assert (said, written) == ("\n".join(["Temos:", *(item[2:] for item in items[:many]), "Qual?"]), "")
+        else:
+            assert (said, written) == (f"Temos:\nQual?\n\n{SENT}", "\n".join(items[:many]))
+
+
+def test_the_limit_is_for_all_the_items_of_a_reply():
+    assert split("Hoje:\n- pera\n- uva\nAmanhã:\n- figo\nCerto?") == (
+        f"Hoje:\nAmanhã:\nCerto?\n\n{SENT}", "- pera\n- uva\n- figo")
+    assert split("- pera\n- uva\n- veja www.a.example")[0] == f"pera\nuva\n\n{SENT}"
+
+
 def test_an_item_with_a_link_or_an_address_is_written_at_any_length():
     assert split("- pera\n- veja https://loja.example/a") == (f"pera\n\n{SENT}", "- veja https://loja.example/a")
     assert split("- pera\n- Rua Azul, 9") == (f"pera\n\n{SENT}", "- Rua Azul, 9")
