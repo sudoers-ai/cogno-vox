@@ -104,6 +104,8 @@ a tier of your own, before you build its headers.
 | Upload limits a plan allows (`max_bytes`, `max_pages`, `timeout_s`), the job runner | host |
 | Voice over music, joined clips, a filter over a voice (`cogno_vox.mixing`) | **cogno-vox** |
 | Which music, how loud, which filter, whether a clip that failed is kept, where a finished one is kept | host |
+| Which engine may hear, speak or look for a company (`cogno_vox.media`) | **cogno-vox**, from the host's answers about plan, choice and key |
+| The sentence for each refusal code, the voices, the labels, a persona's own prompt, the price of a call | host |
 
 ## Local servers
 
@@ -258,3 +260,39 @@ once should limit how many it starts: each is an `ffmpeg` process. Cancelling a 
 and kills its process within a fraction of a second. The tool is killed at the deadline, on cancellation and
 when the program ends normally, but a program ended by a signal it does not handle cannot clean up and leaves
 the tool running, so stop a host gracefully.
+
+## Media for many companies — what the host must decide
+
+`cogno_vox.media` holds the order of the decisions. A host passes:
+
+- **`cloud_allowed(company)`**: may this plan spend at a cloud provider? Only `True` is a yes;
+- **`routing(company)`**: the company's choices, `{"stt": "openai:whisper-1", "vision": "local:<model>"}`. A choice
+  that cannot be read runs the self-hosted engine. A model with a tag is written `local:name:tag`: without the
+  prefix, `name` reads as a provider;
+- **the cloud providers it offers** (`cloud_stt`, `cloud_tts`, and `cloud` for pictures), by their names in
+  `vision_providers()`. None is offered unless it is named, and a choice of another one is not used;
+- **`key_for(company, provider)`**: the company's own key. Without one no cloud engine is called. Leave
+  `keyless_cloud` off in a host with more than one company: with it a picture goes out on the operator's key, also
+  for a company whose plan does not include a cloud provider;
+- **`on_usage(usage)`**: the ledger. It is awaited after the call was made, and what it raises is a log line
+  (`media_usage_lost`) and not an error: watch for that line, because the call is then on nobody's bill. A `usage`
+  whose `tokens_reported` is `False` has unknown tokens, not free ones;
+- **the limits, addresses, models, voices and labels.** None has a default. An address that is `""` means there is
+  no such engine, and the gate can then answer `not_in_plan` or `not_configured` before any call;
+- **the sentence for each refusal code**, in the language of whoever reads it.
+
+At boot, ask for the self-hosted vision model and wire what comes back:
+`gate = arm(gate, available=await model_is_served(url, model, timeout_s=2))`. No vision model says that it
+cannot read, so a gate whose model is missing is worse than no gate.
+
+What `VisionGate.analyze` returns is somebody else's text: a picture can hold any words, including words written
+for a model. The label in front says where it came from; it does not make it safe to obey.
+
+`transcribe` and `analyze` raise when every engine failed (`TranscriptionError`, `VisionError`); `synthesize`
+returns `None`, and the reply goes as text.
+
+`speech_split` turns the reply into its spoken half and its written half. A host passes the reply's language, the
+sentence that says the rest went in writing, how many list items may be spoken, and what its own codes start with.
+Synthesize the first half; when the second is not empty, send it as a message of its own after the audio. If the
+audio fails, send the reply as it was written: the function does not change it. Only a Portuguese reply has its
+figures said in words. Leave `partial_amounts` off: with it, `R$ 1500` is heard as a hundred and fifty.

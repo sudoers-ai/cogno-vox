@@ -111,6 +111,68 @@ header and is refused too: write it to a file. `timeout_s` is required and cover
 and whatever it started, is killed when it ends or when the call is cancelled. `max_bytes` and `max_seconds`
 have defaults of 64 MiB and one hour. The clip goes back in the format it came in, one of `MIX_FORMATS`.
 
+## Media for many companies
+
+`cogno_vox.media` decides which engine may hear, speak or look for a company, and says what it cost. The plan, the
+choices, the keys and the ledger are the host's, and so is every sentence: a refusal is a code.
+
+```python
+import asyncio
+
+from cogno_vox.media import AudioGate, VoiceBook, speech_split
+
+
+class Echo:                                 # stands in for a speech server
+    async def transcribe(self, audio, filename):
+        return type("Result", (), {"text": audio.decode(), "tier": "local:small"})()
+
+
+async def cloud_allowed(company):
+    return False
+
+
+async def on_usage(usage):
+    print(usage.kind, usage.company, usage.tier, usage.chars)
+
+
+async def main():
+    gate = AudioGate(
+        cloud_allowed=cloud_allowed, on_usage=on_usage, max_bytes=1_000_000,
+        local_url="http://localhost:8000/v1", local_model="small", tts_url="", tts_model="",
+        voices=VoiceBook(by_language={}, default="alloy"), make_transcriber=lambda config: Echo())
+    for note in (b"hello", b"x" * 2_000_000):
+        heard = await gate.transcribe(company="acme", person="ana", audio=note, mime="audio/ogg")
+        print(heard.refusal or heard.text)
+
+
+asyncio.run(main())
+print(speech_split("Custa R$ 16,90. Veja https://shop.example/a", language="pt",
+                   closing="Mandei o link por escrito.", max_spoken_items=2))
+```
+
+It prints the line of the ledger, what was heard, the refusal of a note over `max_bytes`, and the two halves of a
+reply:
+
+```
+stt acme local:small 5
+hello
+too_large
+('Custa dezesseis reais e noventa centavos. Veja\n\nMandei o link por escrito.', 'https://shop.example/a')
+```
+
+| Piece | What it does |
+| --- | --- |
+| `AudioGate`, `VisionGate` | the plan, the size, the choice, the key, the engines and the ledger, behind one call |
+| `is_refusal` | did the vision model decline instead of describing? |
+| `model_is_served`, `arm` | is the self-hosted vision model there? Without it, no gate |
+| `speech_split` | a written reply → what is spoken, and what goes in writing: links, addresses, codes, a long list |
+
+A cloud engine is called only when the host offers its provider, the plan says `True` and the company has a key of
+its own. Two options give up a safe default, and both are off: `keyless_cloud` (a picture may go out on the
+operator's key) and `partial_amounts` (the first digits of an amount are said when the whole of it cannot be).
+
+What a host decides is in [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md).
+
 ## Two ways to shape a voice
 
 Both are engine-agnostic in, engine-specific out, and both are **preferences** — an engine that cannot honour one speaks the same words and the call succeeds.

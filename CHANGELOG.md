@@ -49,6 +49,23 @@
   - Each call has a required `timeout_s` for all its work, runs in a thread, writes only in a temporary
     folder and refuses a playlist under an audio name. At the deadline, or when the call is cancelled, the
     tool is killed with everything it started. Its log lines are in `LOGGING.md`.
+- **`cogno_vox.media`** — what decides, for one company at a time, which engine may hear a voice note, speak a
+  reply or read a picture, and says what it cost. Imported by its path; an existing host changes nothing.
+  - `AudioGate.transcribe` / `.synthesize` and `VisionGate.analyze`: the plan (`cloud_allowed`), the size, the
+    company's choice and key, the self-hosted engine behind them, and the ledger (`on_usage`, required;
+    `unmetered` keeps none). A gate that will not do the work answers with a code (`AUDIO_REFUSALS`,
+    `VISION_REFUSALS`), never with a sentence.
+  - A cloud engine is called only for a company whose plan says `True` and with that company's key. For pictures,
+    `keyless_cloud=True` lets the chain take the key of the process's environment instead, whatever the plan
+    says; it is off by default, and unsafe for a host with more than one company.
+  - `is_refusal`: a vision model that declines to describe a picture, in Portuguese, English and Spanish.
+    `model_is_served` and `arm` switch pictures off when the self-hosted model is not there.
+  - `speech_split`: a written reply as what is spoken and what goes in writing. Links, street addresses and the
+    host's codes are written, and so is a list with more than `max_spoken_items` items, whole. In Portuguese
+    amounts, hours and dates are said in words; an amount that is not a whole one, such as `R$ 2,5` or
+    `R$ 2 mil`, stays as it was written, unless `partial_amounts=True` asks for its first digits.
+  - `VoiceBook`, `ExpressiveTier`, `OriginLabels`: every voice, address, limit and label is the host's; none has a
+    default. The log lines are in `LOGGING.md`.
 
 ### Changed
 
